@@ -5,6 +5,63 @@ Vigía, el modelo del primer parcial (`mobilenet_lstm`, modo `peleas`), y
 Gemini (`gemini-3.5-flash-lite`) para decidir qué hacer en cada paso. Aplica
 tres patrones: Tool Use, ReAct y Human in the Loop.
 
+## Justificación de los patrones
+
+El enunciado (§3) pide al menos dos patrones en un mismo caso de uso. Uso
+tres. Los elegí con el árbol «¿Cuál uso?» del curso (diapositiva 68): **Tool
+use como base**, **ReAct** porque el camino no se conoce de antemano y
+**Human in the loop** porque hay una acción con riesgo.
+
+### Por qué estos tres
+
+- **Tool use: el modelo no puede ver el video.** Solo Vigía clasifica la
+  grabación, y Gemini no debe inventar un veredicto. La diapositiva 12 lo
+  recomienda para «datos actuales o privados» y para «actuar sobre sistemas».
+  Así cumplo también el §2: el servicio del primer parcial es una herramienta
+  del agente, y su resultado real entra al flujo principal.
+- **ReAct: el siguiente paso depende de lo que se observa.** Falte o no el
+  video, Vigía vea o no una pelea, Vigía responda o se caiga: cada caso lleva
+  a un camino distinto. Encaja con lo que dice la diapositiva 24, «el camino
+  depende de lo encontrado». Cubre además el §2 «Decisión durante la
+  ejecución»: en cada paso el modelo decide si pide información
+  (`pedir_informacion`), ejecuta una operación permitida (`analizar_video`,
+  `registrar_incidente`) o responde con texto.
+- **Human in the loop: Vigía se equivoca.** En los 400 clips de prueba,
+  `mobilenet_lstm` acierta 73 %, y una regla que solo mira la resolución
+  acierta 75 % (`docs/informe.md`, §5.2). Un falso positivo no debe convertirse
+  solo en un incidente formal: el clip `fallo_falsa_alarma`, sin pelea, sale
+  `suspicious` con 0,96 de confianza. La diapositiva 61 recomienda este patrón para acciones
+  que exigen auditoría y «mientras se gana confianza».
+
+### Por qué no los demás
+
+| Patrón | Por qué no lo uso aquí |
+|---|---|
+| Planning / Plan-and-Execute | La tarea dura de 1 a 3 pasos; un plan previo no aporta nada que revisar. |
+| Prompt chaining | El camino no es fijo: depende del video y del resultado de Vigía. |
+| Router y especialistas | Hay un solo tipo de entrada (una grabación) y un solo flujo. |
+| Paralelización | Se analiza un video por vez; no hay subtareas independientes. |
+| CodeAct | No hay datos que procesar con código, y ejecutar código del modelo agrega riesgo sin beneficio. |
+
+### Dónde interviene cada patrón
+
+| Patrón | Qué hace en el agente | Dónde está en el código | Caso de la matriz |
+|---|---|---|---|
+| Tool use | Gemini solo ve tres fichas y pide herramientas por su nombre; mi código las ejecuta. `analizar_video` no tiene parámetros: así el modelo no puede inventar una ruta ni elegir otro modo. Valido el video antes de mandarlo a Vigía | Fichas: `agent/herramientas.py:45-92`. Ejecución: `agent/herramientas.py:117` (`analizar_video`), `:163` (`registrar_incidente`). Validación: `agent/herramientas.py:97` | C1 a C5 |
+| ReAct | Ciclo pensamiento → acción → observación. Pido a Gemini el resumen de lo que pensó, ejecuto lo que pide y le devuelvo la observación. Corto a los 6 pasos y cierro con lo averiguado. Cada ejecución deja su bitácora | Ciclo: `agent/agente.py:165`. Pensamientos: `agent/agente.py:61`. Tope: `agent/agente.py:66` y cierre en `:313`. Bitácora: `agent/bitacora.py:27` | C3 (pregunta y después analiza), C5 (observa el error y responde) |
+| Human in the loop | La política está en código, no la decide el modelo. Lecturas y preguntas corren solas; `registrar_incidente` espera la aprobación. La sesión se pausa (punto de control) y la web la retoma. Si el supervisor rechaza, el rechazo vuelve al modelo como observación | Política: `agent/politica.py:18`. Decisión: `agent/politica.py:109`. Pausa: `agent/agente.py:104` (`SesionAgente`). Web: `api/agente.py:87` (`/aprobar`) | C1 (aprueba), C2 (rechaza) |
+
+### Límites que reconozco
+
+- **El supervisor no corrige.** El enunciado describe Human in the loop como
+  aprobar, corregir o rechazar. En mi agente el supervisor aprueba o rechaza,
+  pero no puede editar el resumen antes de guardarlo.
+- **Preguntar no pide permiso.** `pedir_informacion` es automática: es una
+  pregunta sin riesgo. Así evito el error «pedir permiso para todo»
+  (diapositiva 70).
+- **Sesiones en memoria.** Si reinicio el servicio del agente, se pierden las
+  sesiones abiertas. Las bitácoras y los incidentes sí quedan guardados en disco.
+
 ## Diagrama del flujo
 
 El agente corre en su propio servicio (`api/servicio_agente.py`, puerto 8001),

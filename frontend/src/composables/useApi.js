@@ -39,5 +39,27 @@ export function useApi() {
     },
     preprocessingDemo: (videoId) =>
       request(`/preprocessing_demo?video_id=${encodeURIComponent(videoId)}`),
+    // Agente: abro una sesión con el pedido y, si hay, la grabación
+    iniciarAgente: (pedido, archivo) => {
+      const body = new FormData()
+      body.append('pedido', pedido)
+      if (archivo) body.append('file', archivo)
+      return request('/agente', { method: 'POST', body })
+    },
+    // Le respondo al agente con texto o con un video, lo que haya pedido
+    responderAgente: (sesion, { texto, archivo }) => {
+      const body = new FormData()
+      if (texto) body.append('texto', texto)
+      if (archivo) body.append('file', archivo)
+      return request(`/agente/${encodeURIComponent(sesion)}/responder`, { method: 'POST', body })
+    },
+    // Le paso la decisión del supervisor sobre lo que propuso el agente
+    aprobarAgente: (sesion, aprobado) =>
+      request(`/agente/${encodeURIComponent(sesion)}/aprobar`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ aprobado }),
+      }),
+    incidentes: () => request('/incidentes'),
   }
 }

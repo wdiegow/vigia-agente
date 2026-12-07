@@ -5,6 +5,17 @@ Vigía, el modelo del primer parcial (`mobilenet_lstm`, modo `peleas`), y
 Gemini (`gemini-3.5-flash-lite`) para decidir qué hacer en cada paso. Aplica
 tres patrones: Tool Use, ReAct y Human in the Loop.
 
+## Versión del proyecto base
+
+- **Proyecto del primer parcial:** Vigía, del repositorio del grupo
+  [`ary10220/Security`](https://github.com/ary10220/Security).
+- **Versión base:** el commit `0bd7507` del 3 de noviembre de 2026 («Merge pull
+  request #32», resultados en GPU, predicciones por clip y modos ASHEN). En este
+  repositorio lo marca el tag `base-primer-parcial`.
+- **Trabajo del segundo parcial:** todo lo que viene después de ese commit, en
+  la rama `feat/agente-vigia`. Para ver solo lo que agregué:
+  `git log base-primer-parcial..feat/agente-vigia`.
+
 ## Justificación de los patrones
 
 El enunciado (§3) pide al menos dos patrones en un mismo caso de uso. Uso
@@ -133,3 +144,25 @@ el modelo no se entrenó.
   respuesta puede cambiar, pero la ruta de herramientas debería ser la misma.
   Para repetir C5 hay que detener Vigía y dejar levantado el servicio del agente
   (ver la sección «Agente» del README).
+
+## Declaración de uso de inteligencia artificial
+
+Usé asistentes de inteligencia artificial durante el desarrollo. Hay que
+distinguir dos usos:
+
+- **Gemini dentro del agente.** `gemini-3.5-flash-lite` es una pieza del
+  producto: es el modelo que decide en cada paso del agente. No es un asistente
+  de desarrollo.
+- **Claude Code (Anthropic) como asistente de desarrollo.** Lo usé para:
+  - estudiar el enunciado y las diapositivas, y elegir los patrones;
+  - diseñar el flujo del agente y la separación entre el agente y Vigía;
+  - escribir el código del agente, la API, la pestaña Agente del frontend y los
+    tests, con pruebas que fallaban antes de cada cambio;
+  - correr los cinco casos de la matriz desde la web y reunir la evidencia;
+  - redactar este informe y el diagrama.
+
+Las decisiones fueron mías: el caso de uso, los patrones, la acción que pasa
+por aprobación humana, separar Vigía en su propio servicio y exigir que toda
+demostración sea real. Revisé cada cambio antes de aprobar su commit, y puedo
+explicar el código que entrego. Los mensajes de commit no llevan la firma del
+asistente: esta sección es la que declara su uso.

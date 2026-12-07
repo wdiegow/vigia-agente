@@ -77,6 +77,22 @@ uvicorn api.main:app --reload
 
 Abrir http://localhost:8000/docs para probar los endpoints desde el navegador.
 
+### Agente (segundo parcial)
+
+El agente corre en su propio servicio, aparte de Vigía. Así, si Vigía se cae,
+el agente sigue funcionando y le explica al usuario qué pasó.
+
+```bash
+uvicorn api.main:app --port 8000            # Vigía, el servicio de predicción
+uvicorn api.servicio_agente:app --port 8001 # el agente
+```
+
+- El agente necesita `GEMINI_API_KEY` en `.env`.
+- Busca a Vigía en `http://localhost:8000`. Para usar otra dirección, define `VIGIA_URL`.
+- El frontend llama al agente en `http://localhost:8001`. Para cambiarlo, define `VITE_AGENTE_URL`.
+- Endpoints: `POST /agente`, `POST /agente/{sesion}/responder`, `POST /agente/{sesion}/aprobar`,
+  `POST /agente/{sesion}/reintentar` y `GET /incidentes`.
+
 | Método | Ruta | Qué hace |
 |---|---|---|
 | GET | `/health` | Estado de la API, si hay modelo entrenado (`model_loaded`) y `device` |

@@ -74,6 +74,14 @@ def test_health_returns_200(client: TestClient) -> None:
     assert response.json()["device"] in ("cpu", "cuda")
 
 
+def test_vigia_no_incluye_los_endpoints_del_agente() -> None:
+    """El agente corre en su propio servicio (api/servicio_agente.py)."""
+    rutas = {ruta.path for ruta in main.app.routes}
+    assert "/predict" in rutas
+    assert "/agente" not in rutas
+    assert "/incidentes" not in rutas
+
+
 def test_health_reports_model_loaded_status(artifacts: Path) -> None:
     """Sin checkpoint model_loaded es False; con checkpoint, True."""
     with TestClient(main.app) as client:

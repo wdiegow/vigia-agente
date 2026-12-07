@@ -2,6 +2,9 @@
 // que el plan deja abiertas al equipo: se cambian aqui, no en los componentes.
 
 export const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:8000'
+// El agente corre en su propio servicio, aparte de Vigía, para que una caída de
+// Vigía no lo tire abajo: así puede avisarle al usuario qué pasó.
+export const AGENTE_URL = import.meta.env.VITE_AGENTE_URL ?? 'http://localhost:8001'
 
 export const MAX_UPLOAD_MB = 100 // PROVISIONAL: debe coincidir con la validacion del backend
 export const ACCEPTED_TYPES = ['video/mp4']

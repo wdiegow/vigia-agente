@@ -28,6 +28,20 @@ class RespuestaFalsa:
         return self.datos
 
 
+# ── dirección de Vigía ──
+
+
+def test_la_direccion_de_vigia_se_configura_con_una_variable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Vigía corre en su propio proceso: el agente tiene que poder apuntar a donde esté
+    monkeypatch.setenv("VIGIA_URL", "http://otra-maquina:9000")
+    assert herramientas.direccion_vigia() == "http://otra-maquina:9000"
+
+    monkeypatch.delenv("VIGIA_URL")
+    assert herramientas.direccion_vigia() == "http://localhost:8000"
+
+
 # ── validar_video ──
 
 def test_validar_video_acepta_un_video_existente(video_valido: Path) -> None:

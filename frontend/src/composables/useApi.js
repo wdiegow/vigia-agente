@@ -1,11 +1,18 @@
-import { API_URL } from '../config.js'
+import { AGENTE_URL, API_URL } from '../config.js'
 
-async function request(path, options) {
+// Cada servicio tiene su dirección y su aviso si no está levantado
+const VIGIA = { url: API_URL, sinConexion: 'No se pudo conectar con la API. Inicia el backend en localhost:8000.' }
+const AGENTE = {
+  url: AGENTE_URL,
+  sinConexion: 'No se pudo conectar con el agente. Inicia el servicio del agente en localhost:8001.',
+}
+
+async function request(path, options, servicio = VIGIA) {
   let response
   try {
-    response = await fetch(`${API_URL}${path}`, options)
+    response = await fetch(`${servicio.url}${path}`, options)
   } catch {
-    throw new Error('No se pudo conectar con la API. Inicia el backend en localhost:8000.')
+    throw new Error(servicio.sinConexion)
   }
   if (!response.ok) {
     let detail
@@ -44,14 +51,14 @@ export function useApi() {
       const body = new FormData()
       body.append('pedido', pedido)
       if (archivo) body.append('file', archivo)
-      return request('/agente', { method: 'POST', body })
+      return request('/agente', { method: 'POST', body }, AGENTE)
     },
     // Le respondo al agente con texto o con un video, lo que haya pedido
     responderAgente: (sesion, { texto, archivo }) => {
       const body = new FormData()
       if (texto) body.append('texto', texto)
       if (archivo) body.append('file', archivo)
-      return request(`/agente/${encodeURIComponent(sesion)}/responder`, { method: 'POST', body })
+      return request(`/agente/${encodeURIComponent(sesion)}/responder`, { method: 'POST', body }, AGENTE)
     },
     // Le paso la decisión del supervisor sobre lo que propuso el agente
     aprobarAgente: (sesion, aprobado) =>
@@ -59,10 +66,10 @@ export function useApi() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ aprobado }),
-      }),
+      }, AGENTE),
     // Si Gemini no respondió, le pido al agente que intente ese paso otra vez
     reintentarAgente: (sesion) =>
-      request(`/agente/${encodeURIComponent(sesion)}/reintentar`, { method: 'POST' }),
-    incidentes: () => request('/incidentes'),
+      request(`/agente/${encodeURIComponent(sesion)}/reintentar`, { method: 'POST' }, AGENTE),
+    incidentes: () => request('/incidentes', undefined, AGENTE),
   }
 }

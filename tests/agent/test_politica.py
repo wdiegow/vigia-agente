@@ -76,7 +76,31 @@ def test_si_vigia_no_responde_el_modelo_recibe_un_error(monkeypatch: pytest.Monk
 
     resultado = ejecutar_herramienta("analizar_video", {}, estado, no_preguntar, no_aprobar)
 
-    assert resultado["error"].startswith("Vigía no respondió")
+    assert resultado["error"].startswith("Vigía no responde")
+    assert "no está disponible" in resultado["error"]
+    assert estado["ultimo_analisis"] is None
+
+
+def test_si_vigia_responde_con_error_el_modelo_recibe_el_motivo_real(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Vigía sí respondió: no le digo al modelo que está caída, le paso su motivo
+    def vigia_rechaza(ruta: str) -> dict:
+        pedido = httpx.Request("POST", "http://vigia/predict")
+        respuesta = httpx.Response(
+            400, json={"detail": "Formato no soportado: no se pudo leer el video."}, request=pedido
+        )
+        raise httpx.HTTPStatusError("400", request=pedido, response=respuesta)
+
+    monkeypatch.setattr(politica, "analizar_video", vigia_rechaza)
+    estado = estado_con(video="camara.avi")
+
+    resultado = ejecutar_herramienta("analizar_video", {}, estado, no_preguntar, no_aprobar)
+
+    assert resultado["error"] == (
+        "Vigía no pudo analizar el video (error 400): "
+        "Formato no soportado: no se pudo leer el video."
+    )
     assert estado["ultimo_analisis"] is None
 
 

@@ -28,7 +28,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from api import model_loader
-from api.agente import router as agente_router
 from api.modes import MODES, get_mode, mode_status
 from src.models.model import MODEL_NAMES
 from api.schemas import (
@@ -103,9 +102,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# Sumo los endpoints del agente (/agente, /incidentes) a la misma API de Vigía
-app.include_router(agente_router)
 
 
 @app.exception_handler(RequestValidationError)

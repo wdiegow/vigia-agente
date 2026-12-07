@@ -6,13 +6,25 @@ que la escribo con cuidado.
 """
 
 import json
+import os
 from datetime import datetime
 from pathlib import Path
 
 import httpx
 from google.genai import types
 
-URL_VIGIA = "http://localhost:8000"
+# Vigía corre en su propio proceso. Por defecto lo busco en el puerto 8000,
+# pero con VIGIA_URL puedo apuntar a donde esté corriendo
+URL_VIGIA_POR_DEFECTO = "http://localhost:8000"
+
+
+def direccion_vigia() -> str:
+    """Leo en cada llamada la dirección de Vigía, para respetar VIGIA_URL si cambia.
+
+    Returns:
+        La URL base del servicio de predicción, sin barra final.
+    """
+    return os.environ.get("VIGIA_URL", URL_VIGIA_POR_DEFECTO).rstrip("/")
 
 # Guardo los incidentes y las bitácoras en registros/, en la raíz del proyecto
 CARPETA_REGISTROS = Path(__file__).resolve().parent.parent / "registros"
@@ -113,7 +125,7 @@ def analizar_video(ruta: str) -> dict:
     """
     with open(ruta, "rb") as video:
         respuesta = httpx.post(
-            f"{URL_VIGIA}/predict",
+            f"{direccion_vigia()}/predict",
             files={"file": video},
             data={"mode": MODO},
             timeout=120,

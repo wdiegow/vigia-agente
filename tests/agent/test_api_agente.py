@@ -31,6 +31,16 @@ def cliente(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     return TestClient(app)
 
 
+def test_el_servicio_del_agente_corre_aparte_de_vigia() -> None:
+    # El agente es su propio servicio: si Vigía se cae, el agente sigue y lo cuenta
+    from api import servicio_agente
+
+    rutas = {ruta.path for ruta in servicio_agente.app.routes}
+    assert "/agente" in rutas
+    assert "/incidentes" in rutas
+    assert "/predict" not in rutas
+
+
 def subir(nombre: str = "pelea_clara.avi") -> dict:
     """Armo el archivo que mando en el formulario."""
     return {"file": (nombre, b"video falso", "video/x-msvideo")}

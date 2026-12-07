@@ -22,6 +22,23 @@ POLITICA = {
 }
 
 
+def motivo_de_vigia(respuesta: httpx.Response) -> str:
+    """Armo el mensaje de error con lo que Vigía dijo, sin inventar nada.
+
+    Args:
+        respuesta: La respuesta de Vigía con código de error.
+
+    Returns:
+        El código y el detalle que devolvió Vigía, o solo el código si no mandó detalle.
+    """
+    try:
+        detalle = respuesta.json().get("detail")
+    except ValueError:
+        detalle = None
+    motivo = f"Vigía no pudo analizar el video (error {respuesta.status_code})"
+    return f"{motivo}: {detalle}" if isinstance(detalle, str) else f"{motivo}."
+
+
 def revisar(nombre: str, argumentos: dict, estado: dict) -> dict:
     """Miro la política y decido qué hacer con el pedido del modelo.
 
@@ -47,9 +64,15 @@ def revisar(nombre: str, argumentos: dict, estado: dict) -> dict:
             return listo({"error": "Todavía no hay un video cargado."})
         try:
             estado["ultimo_analisis"] = analizar_video(estado["video"])
-        except httpx.HTTPError as error:
-            # Si Vigía no responde, se lo cuento al modelo en vez de cortar el programa
-            return listo({"error": f"Vigía no respondió: {error}"})
+        except httpx.HTTPStatusError as error:
+            # Vigía respondió, pero con un error: le paso al modelo el motivo real
+            return listo({"error": motivo_de_vigia(error.response)})
+        except httpx.TransportError:
+            # No hubo respuesta (caído, sin red o tardó demasiado): no corto el programa,
+            # se lo cuento al modelo para que se lo explique al usuario
+            return listo(
+                {"error": "Vigía no responde: el servicio de análisis no está disponible."}
+            )
         return listo(estado["ultimo_analisis"])
 
     if nombre == "pedir_informacion":

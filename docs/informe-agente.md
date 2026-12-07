@@ -5,6 +5,39 @@ Vigía, el modelo del primer parcial (`mobilenet_lstm`, modo `peleas`), y
 Gemini (`gemini-3.5-flash-lite`) para decidir qué hacer en cada paso. Aplica
 tres patrones: Tool Use, ReAct y Human in the Loop.
 
+## Diagrama del flujo
+
+El agente corre en su propio servicio (`api/servicio_agente.py`, puerto 8001),
+aparte de Vigía (`api/main.py`, puerto 8000). Cada vuelta del ciclo es un paso
+ReAct: Gemini piensa, pide una acción y recibe la observación. El modelo elige
+el camino; mi código pone los límites: qué herramientas existen, la política
+de aprobación y un tope de 6 pasos.
+
+![Flujo del agente de Vigía](diagrama-flujo.svg)
+
+Sigo el estilo de los diagramas del curso:
+
+- **Carriles.** 01 es el ciclo ReAct, 02 la política de aprobación (en código,
+  no en el modelo), 03 las herramientas (Tool Use) y EX la aprobación humana.
+- **Colores.** Gris para la persona, verde para el modelo, rosado para el
+  control en código, naranja para las herramientas, ámbar para el servicio
+  externo (Vigía), celeste para la respuesta y morado para el registro.
+- **Flechas.** Verde cuando el modelo pide y el código ejecuta. Morado punteado
+  para el resultado que vuelve a Gemini como observación, incluido el rechazo
+  del supervisor. Rojo punteado para las guardas y las esperas por una persona.
+
+Tres detalles que el diagrama simplifica:
+
+- **Herramienta no permitida.** Si el modelo pide una herramienta que no está
+  en la política, no se ejecuta; vuelve a Gemini como observación con un error.
+
+- **Pausas.** Cuando el agente espera a una persona, la sesión queda guardada
+  en memoria y la bitácora se actualiza. Al llegar la respuesta, el ciclo sigue
+  donde quedó.
+- **Si Gemini falla.** Si Gemini responde 429 o 5xx, reintento hasta 3 veces. Si
+  sigue sin responder, la sesión queda en estado de error y la web ofrece
+  **Reintentar** (`POST /agente/id/reintentar`) sin perder lo hecho.
+
 ## Matriz de pruebas
 
 El enunciado (§5) pide al menos cinco casos reproducibles, cada uno con

@@ -58,9 +58,9 @@ source .venv/bin/activate
 # 3. Dependencias de Python (modelo, API y agente)
 pip install -r requirements.txt
 
-# 4. Configuración del agente: crear .env (no se sube a git) con la clave de Gemini,
-#    que se saca en https://aistudio.google.com/apikey
-echo "GEMINI_API_KEY=<tu-clave>" > .env
+# 4. Configuración del agente: copiar la plantilla y poner la clave de Gemini
+#    (https://aistudio.google.com/apikey). .env no se sube a git; la plantilla sí.
+cp .env.example .env        # Windows: copy .env.example .env
 
 # 5. Dependencias del frontend (Node.js; probado con la versión 24)
 cd frontend && npm install && cd ..
@@ -117,7 +117,7 @@ cd frontend && npm run dev                  # la web, en http://localhost:5173
 
 Después abrir http://localhost:5173/#agente (pestaña **06 Agente**).
 
-- El agente necesita `GEMINI_API_KEY` en `.env` (paso 4 de la instalación).
+- El agente necesita `GEMINI_API_KEY` en `.env` (paso 4 de la instalación; ver `.env.example`).
 - Busca a Vigía en `http://localhost:8000`. Para usar otra dirección, define `VIGIA_URL`.
 - El frontend llama a Vigía en `http://localhost:8000` y al agente en `http://localhost:8001`.
   Para cambiarlos, define `VITE_API_URL` y `VITE_AGENTE_URL` en `frontend/.env.local`.

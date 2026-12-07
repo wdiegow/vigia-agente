@@ -24,14 +24,26 @@ def texto_de_bitacora(bitacora: list[dict]) -> str:
     return "\n".join(lineas)
 
 
-def guardar_bitacora(pedido: str, video: str | None, bitacora: list[dict], respuesta: str) -> Path:
+def guardar_bitacora(
+    pedido: str,
+    video: str | None,
+    bitacora: list[dict],
+    respuesta: str | None,
+    *,
+    estado: str = "terminado",
+    errores_modelo: list[str] | None = None,
+    archivo: Path | None = None,
+) -> Path:
     """Guardo la bitácora de esta ejecución en un archivo JSON.
 
     Args:
         pedido: Lo que escribió el usuario.
         video: Video con el que arrancó la ejecución, o None.
         bitacora: Los pasos del ciclo ReAct.
-        respuesta: La respuesta final del agente.
+        respuesta: La respuesta final del agente, o None si todavía no terminó.
+        estado: En qué quedó la sesión: terminado, esperando a una persona o error.
+        errores_modelo: Fallas de Gemini, además de los errores de las herramientas.
+        archivo: Si la sesión ya tiene bitácora, la piso en vez de crear otra.
 
     Returns:
         La ruta del archivo que guardé.
@@ -45,13 +57,17 @@ def guardar_bitacora(pedido: str, video: str | None, bitacora: list[dict], respu
         "ruta": [accion["herramienta"] for accion in acciones],
         "errores": [
             accion["observacion"]["error"] for accion in acciones if "error" in accion["observacion"]
-        ],
+        ]
+        + list(errores_modelo or []),
+        "estado": estado,
         "pasos": bitacora,
         "respuesta": respuesta,
     }
-    carpeta = CARPETA_REGISTROS / "bitacoras"
-    carpeta.mkdir(parents=True, exist_ok=True)
-    archivo = carpeta / f"{datetime.now():%Y%m%d_%H%M%S}.json"
+    if archivo is None:
+        carpeta = CARPETA_REGISTROS / "bitacoras"
+        carpeta.mkdir(parents=True, exist_ok=True)
+        # Sumo microsegundos para que dos sesiones del mismo segundo no se pisen
+        archivo = carpeta / f"{datetime.now():%Y%m%d_%H%M%S_%f}.json"
     archivo.write_text(json.dumps(registro, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"\nBitácora guardada en {archivo.relative_to(CARPETA_REGISTROS.parent)}")
     return archivo

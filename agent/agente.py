@@ -5,11 +5,14 @@ ella el paso siguiente. El que decide cuándo parar es el modelo; yo solo pongo
 el tope de pasos y ejecuto lo que pide, siempre pasando por la política.
 """
 
+import time
+from pathlib import Path
 from typing import Callable
 
+import httpx
 from dotenv import load_dotenv
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 
 from agent.bitacora import guardar_bitacora, texto_de_bitacora
 from agent.herramientas import FICHAS
@@ -56,6 +59,41 @@ CONFIGURACION = types.GenerateContentConfig(
 # corto acá en vez de gastar tiempo y cuota de la API para siempre
 MAX_PASOS = 6
 
+# Gemini a veces responde 429 (cuota) o 503 (saturado) por unos segundos.
+# Reintento pocas veces con espera creciente: 1 s y 2 s. Más que eso haría
+# esperar demasiado al usuario; prefiero avisarle y que él decida reintentar
+REINTENTOS = 3
+ESPERA_REINTENTO = 1.0
+CODIGOS_PASAJEROS = {429, 500, 502, 503, 504}
+
+
+class GeminiNoResponde(Exception):
+    """Gemini no contestó, o rechazó el pedido. El mensaje se lo muestro al usuario."""
+
+
+def pedir_a_gemini(contents, config: types.GenerateContentConfig) -> types.GenerateContentResponse:
+    """Llamo a Gemini y reintento solo cuando la falla es pasajera.
+
+    Raises:
+        GeminiNoResponde: si se agotan los reintentos o el error no es pasajero
+            (por ejemplo, una clave inválida no se arregla reintentando).
+    """
+    for intento in range(1, REINTENTOS + 1):
+        try:
+            return cliente.models.generate_content(model=MODELO, contents=contents, config=config)
+        except errors.APIError as error:
+            if error.code not in CODIGOS_PASAJEROS:
+                raise GeminiNoResponde(f"Gemini rechazó el pedido (código {error.code}).") from error
+            ultimo = error
+        except httpx.TransportError as error:
+            # Sin red no hay código de respuesta: también lo trato como pasajero
+            ultimo = error
+        if intento < REINTENTOS:
+            time.sleep(ESPERA_REINTENTO * 2 ** (intento - 1))
+    raise GeminiNoResponde(
+        f"Gemini no respondió después de {REINTENTOS} intentos. Intenta de nuevo en unos segundos."
+    ) from ultimo
+
 
 class SesionAgente:
     """Una conversación con el agente que se puede pausar y retomar.
@@ -82,12 +120,40 @@ class SesionAgente:
         # Qué estoy esperando de una persona, o None si no espero nada
         self.espera = None
         self.respuesta_final = None
+        # Si Gemini no respondió, guardo el motivo acá y la sesión queda lista para reintentar
+        self.error = None
+        self.errores_modelo = []
+        # Uso un solo archivo de bitácora por sesión y lo actualizo en cada pausa
+        self.archivo_bitacora: Path | None = None
 
     def avanzar(self) -> dict:
-        """Sigo el ciclo hasta terminar o hasta necesitar a una persona."""
-        if self.respuesta_final is not None or self.espera is not None:
-            return self.situacion()
+        """Sigo el ciclo hasta terminar, necesitar a una persona o quedarme sin Gemini.
 
+        Cada vez que me detengo guardo la bitácora, así una sesión que nadie
+        retoma también deja registrada su ruta.
+        """
+        if self.respuesta_final is not None or self.espera is not None or self.error is not None:
+            return self.situacion()
+        try:
+            self.ciclo()
+        except GeminiNoResponde as error:
+            # No pierdo nada de lo hecho: el historial y la bitácora quedan como estaban
+            self.error = str(error)
+            self.errores_modelo.append(self.error)
+        situacion = self.situacion()
+        self.archivo_bitacora = guardar_bitacora(
+            self.pedido,
+            self.video_inicial,
+            situacion["bitacora"],
+            situacion.get("respuesta"),
+            estado=situacion["estado"],
+            errores_modelo=self.errores_modelo,
+            archivo=self.archivo_bitacora,
+        )
+        return situacion
+
+    def ciclo(self) -> None:
+        """Corro el ciclo ReAct hasta que haya respuesta final o una persona que esperar."""
         while True:
             # 2. Acción: ejecuto TODOS los pedidos del turno, pasando antes por la política
             while self.pendientes:
@@ -97,7 +163,7 @@ class SesionAgente:
                 if revision["tipo"] != "listo":
                     # Necesito a una persona: freno acá y guardo qué espero
                     self.espera = revision
-                    return self.situacion()
+                    return
                 self.anotar_observacion(revision["observacion"])
 
             if self.paso is not None:
@@ -108,15 +174,15 @@ class SesionAgente:
 
             if self.numero >= self.max_pasos:
                 # Gasté todos los pasos sin una respuesta final: cierro con lo averiguado
-                return self.terminar(
-                    cerrar_con_lo_averiguado(self.pedido, self.bitacora, self.max_pasos)
+                self.respuesta_final = cerrar_con_lo_averiguado(
+                    self.pedido, self.bitacora, self.max_pasos
                 )
+                return
 
+            # Gemini lee todo el historial y decide: responder, analizar, preguntar o proponer.
+            # Cuento el paso recién cuando respondió, así un reintento no gasta pasos
+            respuesta = pedir_a_gemini(self.historial, CONFIGURACION)
             self.numero += 1
-            # Gemini lee todo el historial y decide: responder, analizar, preguntar o proponer
-            respuesta = cliente.models.generate_content(
-                model=MODELO, contents=self.historial, config=CONFIGURACION
-            )
             # Guardo el turno del modelo tal cual, con lo que pensó y lo que pidió
             self.historial.append(respuesta.candidates[0].content)
 
@@ -127,7 +193,8 @@ class SesionAgente:
 
             # Condición de salida: si no pide ninguna acción, el texto es la respuesta final
             if not respuesta.function_calls:
-                return self.terminar(respuesta.text)
+                self.respuesta_final = respuesta.text
+                return
 
             self.paso = {"numero": self.numero, "pensamiento": pensamiento, "acciones": []}
             self.pendientes = [
@@ -148,6 +215,13 @@ class SesionAgente:
         self.retomar(aplicar_decision(self.estado, self.espera["propuesta"], aprobado))
         return self.avanzar()
 
+    def reintentar(self) -> dict:
+        """Vuelvo a pedirle a Gemini el paso que no pudo dar."""
+        if self.error is None:
+            raise ValueError("El agente no tiene nada que reintentar.")
+        self.error = None
+        return self.avanzar()
+
     def retomar(self, observacion: dict) -> None:
         """Cierro la espera con la observación que armé a partir de lo que dijo la persona."""
         self.espera = None
@@ -164,12 +238,6 @@ class SesionAgente:
             types.Part.from_function_response(name=nombre, response=observacion)
         )
 
-    def terminar(self, respuesta: str) -> dict:
-        """Guardo la respuesta final y la bitácora de esta ejecución."""
-        self.respuesta_final = respuesta
-        guardar_bitacora(self.pedido, self.video_inicial, self.bitacora, respuesta)
-        return self.situacion()
-
     def situacion(self) -> dict:
         """Cuento en qué quedó la sesión: terminada o esperando a una persona.
 
@@ -179,6 +247,8 @@ class SesionAgente:
         bitacora = self.bitacora + ([self.paso] if self.paso is not None else [])
         if self.respuesta_final is not None:
             return {"estado": "terminado", "respuesta": self.respuesta_final, "bitacora": bitacora}
+        if self.error is not None:
+            return {"estado": "error", "error": self.error, "bitacora": bitacora}
         if self.espera["tipo"] == "preguntar":
             return {
                 "estado": "esperando_respuesta",
@@ -214,6 +284,9 @@ def ejecutar_agente(
     sesion = SesionAgente(pedido, video, max_pasos)
     situacion = sesion.avanzar()
     while situacion["estado"] != "terminado":
+        if situacion["estado"] == "error":
+            # En la terminal no hay botón de reintentar: corto y lo cuento
+            return f"(Sin respuesta: {situacion['error']})", sesion.bitacora
         if situacion["estado"] == "esperando_respuesta":
             situacion = sesion.responder(preguntar(situacion["pregunta"]))
         else:
@@ -235,9 +308,7 @@ def cerrar_con_lo_averiguado(pedido: str, bitacora: list[dict], max_pasos: int) 
     """
     print(f"\n── Tope de {max_pasos} pasos alcanzado: cierro con lo averiguado ──")
     mensaje = f"Pedido original: {pedido}\n\nBitácora:\n{texto_de_bitacora(bitacora)}"
-    respuesta = cliente.models.generate_content(
-        model=MODELO,
-        contents=mensaje,
-        config=types.GenerateContentConfig(system_instruction=INSTRUCCIONES_CIERRE),
+    respuesta = pedir_a_gemini(
+        mensaje, types.GenerateContentConfig(system_instruction=INSTRUCCIONES_CIERRE)
     )
     return f"(Respuesta incompleta: llegué al tope de {max_pasos} pasos.)\n{respuesta.text}"

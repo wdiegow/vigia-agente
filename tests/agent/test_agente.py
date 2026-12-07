@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from google.genai import types
+from google.genai import errors, types
 
 from agent import agente
 from agent import politica
@@ -44,7 +44,11 @@ class GeminiFalso:
 
     def generate_content(self, model, contents, config):
         self.llamadas.append({"contents": contents, "config": config})
-        return self.turnos.pop(0)
+        turno = self.turnos.pop(0)
+        # Si en la lista puse un error, lo lanzo como haría Gemini caído
+        if isinstance(turno, Exception):
+            raise turno
+        return turno
 
 
 @pytest.fixture
@@ -58,6 +62,18 @@ def gemini(monkeypatch: pytest.MonkeyPatch):
         return falso
 
     return cargar
+
+
+@pytest.fixture(autouse=True)
+def sin_espera_entre_reintentos(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No espero entre reintentos: en los tests no quiero dormir."""
+    monkeypatch.setattr(agente, "ESPERA_REINTENTO", 0, raising=False)
+
+
+def caido(codigo: int = 503) -> errors.APIError:
+    """Armo el error que lanza el SDK cuando Gemini está saturado o rechaza el pedido."""
+    clase = errors.ServerError if codigo >= 500 else errors.ClientError
+    return clase(codigo, {"error": {"code": codigo, "message": "falla de prueba", "status": "X"}})
 
 
 @pytest.fixture(autouse=True)
@@ -302,3 +318,92 @@ def test_avanzar_sin_respuesta_no_vuelve_a_llamar_al_modelo(gemini) -> None:
 
     assert situacion["estado"] == "esperando_respuesta"
     assert len(falso.llamadas) == 1
+
+
+def test_si_gemini_falla_un_rato_reintento_y_sigo(gemini) -> None:
+    falso = gemini(caido(503), caido(429), turno(responde("Listo.")))
+
+    situacion = agente.SesionAgente("Hola", None).avanzar()
+
+    assert situacion["estado"] == "terminado"
+    assert len(falso.llamadas) == 3
+
+
+def test_si_gemini_no_vuelve_la_sesion_queda_viva_para_reintentar(gemini, vigia_falsa: list) -> None:
+    gemini(turno(pide("analizar_video")), caido(503), caido(503), caido(503), turno(responde("Listo.")))
+    sesion = agente.SesionAgente("¿Hubo pelea?", "camara.avi")
+
+    situacion = sesion.avanzar()
+
+    assert situacion["estado"] == "error"
+    assert "Gemini no respondió" in situacion["error"]
+    # El análisis ya hecho no se pierde ni se repite al reintentar
+    assert len(situacion["bitacora"]) == 1
+    assert sesion.reintentar()["estado"] == "terminado"
+    assert len(vigia_falsa) == 1
+    assert sesion.numero == 2
+
+
+def test_si_gemini_rechaza_el_pedido_no_reintento(gemini) -> None:
+    falso = gemini(caido(400))
+
+    situacion = agente.SesionAgente("Hola", None).avanzar()
+
+    assert situacion["estado"] == "error"
+    assert "400" in situacion["error"]
+    assert len(falso.llamadas) == 1
+
+
+def test_no_se_puede_reintentar_sin_un_error(gemini) -> None:
+    gemini(turno(responde("Listo.")))
+    sesion = agente.SesionAgente("Hola", None)
+    sesion.avanzar()
+
+    with pytest.raises(ValueError):
+        sesion.reintentar()
+
+
+def test_la_terminal_no_se_cuelga_si_gemini_no_responde(gemini) -> None:
+    gemini(caido(503), caido(503), caido(503))
+
+    respuesta, _ = agente.ejecutar_agente("Hola", None, sin_preguntas, sin_aprobacion)
+
+    assert respuesta.startswith("(Sin respuesta")
+
+
+def test_la_bitacora_se_guarda_en_cada_pausa_y_se_completa_al_final(
+    gemini, registros_temporales: Path
+) -> None:
+    gemini(
+        turno(pide("analizar_video")),
+        turno(pide("registrar_incidente", resumen="Pelea.")),
+        turno(responde("Registrado.")),
+    )
+    sesion = agente.SesionAgente("¿Hubo pelea?", "camara.avi")
+    sesion.avanzar()
+
+    archivos = list((registros_temporales / "bitacoras").glob("*.json"))
+    assert len(archivos) == 1
+    pausa = json.loads(archivos[0].read_text(encoding="utf-8"))
+    assert pausa["estado"] == "esperando_aprobacion"
+    assert pausa["ruta"] == ["analizar_video"]
+
+    sesion.decidir(True)
+
+    # Es el mismo archivo, ahora con la sesión terminada
+    assert list((registros_temporales / "bitacoras").glob("*.json")) == archivos
+    final = json.loads(archivos[0].read_text(encoding="utf-8"))
+    assert final["estado"] == "terminado"
+    assert final["ruta"] == ["analizar_video", "registrar_incidente"]
+    assert final["respuesta"] == "Registrado."
+
+
+def test_los_errores_de_gemini_quedan_en_la_bitacora(gemini, registros_temporales: Path) -> None:
+    gemini(caido(503), caido(503), caido(503))
+
+    agente.SesionAgente("Hola", None).avanzar()
+
+    archivo = next((registros_temporales / "bitacoras").glob("*.json"))
+    registro = json.loads(archivo.read_text(encoding="utf-8"))
+    assert registro["estado"] == "error"
+    assert any("Gemini no respondió" in error for error in registro["errores"])

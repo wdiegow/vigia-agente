@@ -226,6 +226,9 @@ __marimo__/
 artifacts/*.pt
 artifacts/*.pth
 
+# Lo que el agente genera al usarse: incidentes, bitácoras y videos subidos
+registros/
+
 # Corrida de entrenamiento en GPU y respaldos locales: checkpoints pesados y
 # logs con barras de progreso. Las metricas que se citan viven en artifacts/.
 artifacts_gpu/

@@ -16,6 +16,10 @@ fastapi==0.111.0
 uvicorn[standard]==0.30.1
 python-multipart==0.0.9
 
+# Agente (segundo parcial): SDK de Gemini y lectura de la clave desde .env
+google-genai==3.7.0
+python-dotenv==1.2.4
+
 # Entrenamiento
 # scipy se fija porque scipy>=1.14 exige numpy>=2 y rompe la combinacion con
 # torch 2.3; scikit-learn 1.5 trabaja bien con scipy 1.13.

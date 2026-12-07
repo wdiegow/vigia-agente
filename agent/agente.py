@@ -218,11 +218,14 @@ class SesionAgente:
         self.retomar(aplicar_respuesta(self.estado, respuesta_usuario))
         return self.avanzar()
 
-    def decidir(self, aprobado: bool) -> dict:
-        """Recibo la decisión del supervisor sobre la acción propuesta y retomo el ciclo."""
+    def decidir(self, aprobado: bool, resumen: str | None = None) -> dict:
+        """Recibo la decisión del supervisor (aprobar, corregir o rechazar) y retomo el ciclo.
+
+        Corregir es aprobar con un resumen distinto al que propuso el modelo.
+        """
         if self.espera is None or self.espera["tipo"] != "aprobar":
             raise ValueError("El agente no está esperando una aprobación.")
-        self.retomar(aplicar_decision(self.estado, self.espera["propuesta"], aprobado))
+        self.retomar(aplicar_decision(self.estado, self.espera["propuesta"], aprobado, resumen))
         return self.avanzar()
 
     def reintentar(self) -> dict:
@@ -276,7 +279,7 @@ def ejecutar_agente(
     pedido: str,
     video: str | None,
     preguntar: Callable[[str], str],
-    aprobar: Callable[[dict], bool],
+    aprobar: Callable[[dict], tuple[bool, str | None]],
     max_pasos: int = MAX_PASOS,
 ) -> tuple[str, list[dict]]:
     """Corro una sesión completa cuando la persona contesta en el momento, como en la terminal.
@@ -285,7 +288,8 @@ def ejecutar_agente(
         pedido: Lo que escribió el usuario.
         video: Ruta del video, o None si el usuario todavía no dio uno.
         preguntar: Función que le muestra una pregunta al usuario y devuelve su respuesta.
-        aprobar: Función que le muestra una acción propuesta al supervisor y devuelve si la aprueba.
+        aprobar: Función que le muestra una acción propuesta al supervisor y devuelve si la
+            aprueba y, si la corrige, el resumen nuevo (o None).
         max_pasos: Tope de vueltas del ciclo.
 
     Returns:
@@ -300,7 +304,7 @@ def ejecutar_agente(
         if situacion["estado"] == "esperando_respuesta":
             situacion = sesion.responder(preguntar(situacion["pregunta"]))
         else:
-            situacion = sesion.decidir(aprobar(situacion["propuesta"]))
+            situacion = sesion.decidir(*aprobar(situacion["propuesta"]))
     return situacion["respuesta"], sesion.bitacora
 
 

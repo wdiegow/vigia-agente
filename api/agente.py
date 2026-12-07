@@ -17,7 +17,7 @@ import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from agent import herramientas
 from agent.agente import SesionAgente
@@ -38,9 +38,13 @@ MAX_TEXTO = 1000
 
 
 class Decision(BaseModel):
-    """La decisión del supervisor sobre la acción que propuso el agente."""
+    """La decisión del supervisor sobre la acción que propuso el agente.
+
+    Para corregir, el supervisor aprueba y manda su versión del resumen.
+    """
 
     aprobado: bool
+    resumen: str | None = Field(None, max_length=MAX_TEXTO, pattern=r"\S")
 
 
 @router.post("/agente")
@@ -86,10 +90,10 @@ def responder_agente(
 
 @router.post("/agente/{sesion_id}/aprobar")
 def aprobar_agente(sesion_id: str, decision: Decision) -> dict:
-    """Le paso al agente la decisión del supervisor y retomo la sesión."""
+    """Le paso al agente la decisión del supervisor (aprobar, corregir o rechazar) y retomo la sesión."""
     sesion = buscar_sesion(sesion_id)
     try:
-        return {"sesion": sesion_id, **sesion.decidir(decision.aprobado)}
+        return {"sesion": sesion_id, **sesion.decidir(decision.aprobado, decision.resumen)}
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
 

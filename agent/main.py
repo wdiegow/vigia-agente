@@ -14,13 +14,19 @@ def preguntar_en_terminal(pregunta: str) -> str:
     return input(f"Agente pregunta: {pregunta}\n> ")
 
 
-def aprobar_en_terminal(propuesta: dict) -> bool:
-    """Le muestro al supervisor lo que propone el agente y espero su decisión."""
+def aprobar_en_terminal(propuesta: dict) -> tuple[bool, str | None]:
+    """Le muestro al supervisor lo que propone el agente y espero su decisión.
+
+    Returns:
+        Si aprueba y, si corrige el resumen, su versión (o None).
+    """
     print("\n⚠ El agente propone registrar un incidente:")
     print(f"  Resumen: {propuesta['resumen']}")
     print(f"  Vigía: {propuesta['veredicto']} (confianza {propuesta['confianza']:.0%})")
-    decision = input("¿Apruebas el registro? (s/n)\n> ").strip().lower()
-    return decision in ("s", "si", "sí")
+    decision = input("¿Apruebas, corriges o rechazas el registro? (a/c/r)\n> ").strip().lower()
+    if decision == "c":
+        return True, input("Escribe el resumen corregido:\n> ")
+    return decision == "a", None
 
 
 if __name__ == "__main__":

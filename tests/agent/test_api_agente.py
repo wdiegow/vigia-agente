@@ -100,6 +100,33 @@ def test_rechazar_no_registra_nada(cliente: TestClient, gemini) -> None:
     assert cliente.get("/incidentes").json() == {"total": 0, "incidentes": []}
 
 
+
+def test_corregir_guarda_el_resumen_del_supervisor(cliente: TestClient, gemini) -> None:
+    gemini(
+        turno(pide("analizar_video")),
+        turno(pide("registrar_incidente", resumen="Pelea.")),
+        turno(responde("Registrado con tu corrección.")),
+    )
+    sesion = cliente.post("/agente", data={"pedido": "Revisa"}, files=subir()).json()["sesion"]
+
+    final = cliente.post(
+        f"/agente/{sesion}/aprobar", json={"aprobado": True, "resumen": "Forcejeo en la entrada."}
+    )
+
+    assert final.json()["estado"] == "terminado"
+    incidente = cliente.get("/incidentes").json()["incidentes"][0]
+    assert incidente["resumen"] == "Forcejeo en la entrada."
+    assert incidente["corregido"] is True
+
+
+def test_corregir_con_resumen_vacio_responde_422(cliente: TestClient, gemini) -> None:
+    gemini(turno(pide("analizar_video")), turno(pide("registrar_incidente", resumen="Pelea.")))
+    sesion = cliente.post("/agente", data={"pedido": "Revisa"}, files=subir()).json()["sesion"]
+
+    respuesta = cliente.post(f"/agente/{sesion}/aprobar", json={"aprobado": True, "resumen": "  "})
+
+    assert respuesta.status_code == 422
+
 def test_formato_no_permitido_no_abre_sesion(cliente: TestClient, gemini) -> None:
     falso = gemini()
 

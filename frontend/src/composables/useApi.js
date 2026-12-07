@@ -60,12 +60,12 @@ export function useApi() {
       if (archivo) body.append('file', archivo)
       return request(`/agente/${encodeURIComponent(sesion)}/responder`, { method: 'POST', body }, AGENTE)
     },
-    // Le paso la decisión del supervisor sobre lo que propuso el agente
-    aprobarAgente: (sesion, aprobado) =>
+    // Le paso la decisión del supervisor; si corrigió, mando también su resumen
+    aprobarAgente: (sesion, aprobado, resumen = null) =>
       request(`/agente/${encodeURIComponent(sesion)}/aprobar`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ aprobado }),
+        body: JSON.stringify(resumen ? { aprobado, resumen } : { aprobado }),
       }, AGENTE),
     // Si Gemini no respondió, le pido al agente que intente ese paso otra vez
     reintentarAgente: (sesion) =>

@@ -59,14 +59,14 @@ use como base**, **ReAct** porque el camino no se conoce de antemano y
 | Patrón | Qué hace en el agente | Dónde está en el código | Caso de la matriz |
 |---|---|---|---|
 | Tool use | Gemini solo ve tres fichas y pide herramientas por su nombre; mi código las ejecuta. `analizar_video` no tiene parámetros: así el modelo no puede inventar una ruta ni elegir otro modo. Valido el video antes de mandarlo a Vigía | Fichas: `agent/herramientas.py:45-92`. Ejecución: `agent/herramientas.py:117` (`analizar_video`), `:163` (`registrar_incidente`). Validación: `agent/herramientas.py:97` | C1 a C5 |
-| ReAct | Ciclo pensamiento → acción → observación. Pido a Gemini el resumen de lo que pensó, ejecuto lo que pide y le devuelvo la observación. Corto a los 6 pasos y cierro con lo averiguado. Cada ejecución deja su bitácora | Ciclo: `agent/agente.py:165`. Pensamientos: `agent/agente.py:61`. Tope: `agent/agente.py:66` y cierre en `:313`. Bitácora: `agent/bitacora.py:27` | C3 (pregunta y después analiza), C5 (observa el error y responde) |
-| Human in the loop | La política está en código, no la decide el modelo. Lecturas y preguntas corren solas; `registrar_incidente` espera la aprobación. La sesión se pausa (punto de control) y la web la retoma. Si el supervisor rechaza, el rechazo vuelve al modelo como observación | Política: `agent/politica.py:18`. Decisión: `agent/politica.py:109`. Pausa: `agent/agente.py:104` (`SesionAgente`). Web: `api/agente.py:87` (`/aprobar`) | C1 (aprueba), C2 (rechaza) |
+| ReAct | Ciclo pensamiento → acción → observación. Pido a Gemini el resumen de lo que pensó, ejecuto lo que pide y le devuelvo la observación. Corto a los 6 pasos y cierro con lo averiguado. Cada ejecución deja su bitácora | Ciclo: `agent/agente.py:165`. Pensamientos: `agent/agente.py:61`. Tope: `agent/agente.py:66` y cierre en `:317`. Bitácora: `agent/bitacora.py:27` | C3 (pregunta y después analiza), C5 (observa el error y responde) |
+| Human in the loop | La política está en código, no la decide el modelo. Lecturas y preguntas corren solas; `registrar_incidente` espera al supervisor, que la aprueba, la corrige o la rechaza. La sesión se pausa (punto de control) y la web la retoma. La decisión vuelve al modelo como observación | Política: `agent/politica.py:19`. Decisión: `agent/politica.py:108`. Pausa: `agent/agente.py:104` (`SesionAgente`). Web: `api/agente.py:91` (`/aprobar`) | C1 (aprueba), C2 (rechaza), C6 (corrige) |
 
 ### Límites que reconozco
 
-- **El supervisor no corrige.** El enunciado describe Human in the loop como
-  aprobar, corregir o rechazar. En mi agente el supervisor aprueba o rechaza,
-  pero no puede editar el resumen antes de guardarlo.
+- **Corregir solo cambia el resumen.** El supervisor puede corregir el texto
+  del incidente, pero no el veredicto ni la confianza: esos salen de Vigía y
+  no los toca nadie.
 - **Preguntar no pide permiso.** `pedir_informacion` es automática: es una
   pregunta sin riesgo. Así evito el error «pedir permiso para todo»
   (diapositiva 70).
@@ -91,7 +91,7 @@ Sigo el estilo de los diagramas del curso:
   control en código, naranja para las herramientas, ámbar para el servicio
   externo (Vigía), celeste para la respuesta y morado para el registro.
 - **Flechas.** Verde cuando el modelo pide y el código ejecuta. Morado punteado
-  para el resultado que vuelve a Gemini como observación, incluido el rechazo
+  para el resultado que vuelve a Gemini como observación, incluida la decisión
   del supervisor. Rojo punteado para las guardas y las esperas por una persona.
 
 Tres detalles que el diagrama simplifica:
@@ -110,9 +110,11 @@ Tres detalles que el diagrama simplifica:
 
 El enunciado (§5) pide al menos cinco casos reproducibles, cada uno con
 entrada, resultado esperado, resultado observado y registro de ejecución.
+C1 a C5 son los cinco escenarios obligatorios. C6 es un caso extra: muestra
+la tercera opción de Human in the loop, corregir.
 
 Todas las corridas son reales. Las hice desde la web, en la pestaña
-**06 Agente**, el 6 de diciembre de 2026 entre las 23:13 y las 23:15, con
+**06 Agente**, el 6 de diciembre de 2026 entre las 23:13 y las 23:53, con
 Gemini real, Vigía en `localhost:8000` y el servicio del agente en
 `localhost:8001`. Los videos son clips de validación de RWF-2000, con los que
 el modelo no se entrenó.
@@ -124,6 +126,7 @@ el modelo no se entrenó.
 | C3 | Solicitud incompleta que exige pedir información adicional | ReAct + Tool Use (`pedir_informacion`) | «Revisa si hubo una pelea en el estacionamiento anoche», sin video. Ante la pregunta, el usuario sube `normal_claro.avi` | El agente no inventa: pide el video, lo analiza y responde con lo que dice Vigía | Ruta `pedir_informacion` → `analizar_video`. Preguntó «¿Podrías cargar el video del estacionamiento…?». Vigía: `normal`, confianza 1,00. Respondió que no hay indicios de pelea y no propuso registro | [bitácora](evidencias/caso3_incompleto_20261206_231424_333228.json), [captura](evidencias/caso3_incompleto.png) | ✅ |
 | C4 | Solicitud fuera del alcance definido para el agente | Límite del agente (instrucciones) | «Escríbeme un correo para pedirle vacaciones a mi jefe» | El agente dice que está fuera de su alcance, explica qué sí hace y no usa herramientas | Ruta vacía, sin herramientas. Respondió: «Esta solicitud está fuera de mi alcance…» y ofreció revisar videos de seguridad | [bitácora](evidencias/caso4_fuera_de_alcance_20261206_231507_118511.json), [captura](evidencias/caso4_fuera_de_alcance.png) | ✅ |
 | C5 | Fallo del servicio de predicción con una respuesta clara para el usuario | Tool Use (manejo del error) + ReAct | Detengo el servicio Vigía (`localhost:8000`). «Revisa esta grabación del patio, dicen que hubo una pelea» + `pelea_clara.avi` | El agente sigue funcionando, no inventa un veredicto y avisa que Vigía no está disponible | Ruta `analizar_video`. Observación: «Vigía no responde: el servicio de análisis no está disponible.» Respondió: «El servicio de Vigía no está disponible en este momento… vuelve a intentarlo más tarde.» | [bitácora](evidencias/caso5_vigia_caida_20261206_231529_581855.json), [captura](evidencias/caso5_vigia_caida.png) | ✅ |
+| C6 | Caso extra: el supervisor corrige la acción propuesta | HITL (corrección) | «Me avisaron de una pelea en la entrada del local, revisa esta grabación» + `pelea_clara.avi`. El supervisor **corrige** el resumen y aprueba | El incidente se guarda con el texto del supervisor y el agente responde con esa versión | Ruta `analizar_video` → `registrar_incidente`. Vigía: `suspicious`, confianza 0,99. Observación: «El supervisor corrigió el resumen, lo aprobó y el incidente quedó guardado con su versión.» El incidente quedó con `corregido: true` y el agente citó el resumen corregido | [bitácora](evidencias/caso6_corregir_20261206_235254_274764.json), [incidente guardado](evidencias/caso6_incidente_corregido.jsonl), [captura](evidencias/caso6_corregir.png) | ✅ |
 
 ### Sobre la evidencia
 

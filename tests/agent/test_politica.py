@@ -193,6 +193,49 @@ def test_si_el_supervisor_aprueba_se_guarda_el_incidente(
     assert json.loads(lineas[0])["resumen"] == "Pelea en el pasillo."
 
 
+
+def test_si_el_supervisor_corrige_se_guarda_su_resumen(
+    analisis_sospechoso: dict, registros_temporales: Path
+) -> None:
+    estado = estado_con(video="videos/pelea_clara.avi", analisis=analisis_sospechoso)
+    propuesta = revisar("registrar_incidente", {"resumen": "Pelea en el pasillo."}, estado)["propuesta"]
+
+    resultado = aplicar_decision(estado, propuesta, aprobado=True, resumen="Forcejeo en la entrada.")
+
+    # Al modelo le cuento que el supervisor corrigió y con qué texto quedó
+    assert "corrigió" in resultado["registrado"]
+    assert resultado["resumen"] == "Forcejeo en la entrada."
+    incidente = json.loads((registros_temporales / "incidentes.jsonl").read_text(encoding="utf-8"))
+    assert incidente["resumen"] == "Forcejeo en la entrada."
+    assert incidente["corregido"] is True
+
+
+def test_aprobar_sin_corregir_guarda_el_resumen_del_agente(
+    analisis_sospechoso: dict, registros_temporales: Path
+) -> None:
+    estado = estado_con(video="videos/pelea_clara.avi", analisis=analisis_sospechoso)
+    propuesta = revisar("registrar_incidente", {"resumen": "Pelea en el pasillo."}, estado)["propuesta"]
+
+    # Si el supervisor deja el mismo texto, no cuenta como corrección
+    resultado = aplicar_decision(estado, propuesta, aprobado=True, resumen="Pelea en el pasillo.")
+
+    assert "corrigió" not in resultado["registrado"]
+    incidente = json.loads((registros_temporales / "incidentes.jsonl").read_text(encoding="utf-8"))
+    assert incidente["resumen"] == "Pelea en el pasillo."
+    assert incidente["corregido"] is False
+
+
+def test_al_rechazar_la_correccion_no_guarda_nada(
+    analisis_sospechoso: dict, registros_temporales: Path
+) -> None:
+    estado = estado_con(video="camara.avi", analisis=analisis_sospechoso)
+    propuesta = revisar("registrar_incidente", {"resumen": "Pelea."}, estado)["propuesta"]
+
+    resultado = aplicar_decision(estado, propuesta, aprobado=False, resumen="Otro texto.")
+
+    assert "rechazado" in resultado
+    assert not (registros_temporales / "incidentes.jsonl").exists()
+
 # ── Pasos de la política: lo que permite pausar el ciclo en la web ──
 
 def test_revisar_pide_una_respuesta_sin_ejecutar_nada() -> None:

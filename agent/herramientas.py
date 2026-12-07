@@ -160,7 +160,7 @@ def procesar_respuesta(respuesta_usuario: str) -> tuple[dict, str | None]:
     return {"respuesta": respuesta_usuario}, None
 
 
-def registrar_incidente(video: str, analisis: dict, resumen: str) -> dict:
+def registrar_incidente(video: str, analisis: dict, resumen: str, corregido: bool = False) -> dict:
     """Guardo un incidente en el registro de Vigía. Esta es la acción con efecto del agente.
 
     Solo la llamo después de que el supervisor la aprobó. La evidencia sale del
@@ -170,7 +170,8 @@ def registrar_incidente(video: str, analisis: dict, resumen: str) -> dict:
     Args:
         video: Ruta del video analizado.
         analisis: Resultado de analizar_video para ese video.
-        resumen: Resumen del incidente que escribió el modelo.
+        resumen: Resumen del incidente: el del modelo o el que corrigió el supervisor.
+        corregido: Si el supervisor cambió el resumen del modelo.
 
     Returns:
         El incidente tal como quedó guardado.
@@ -185,6 +186,8 @@ def registrar_incidente(video: str, analisis: dict, resumen: str) -> dict:
             tramo for tramo in analisis["tramos"] if tramo["score"] >= UMBRAL_TRAMO
         ],
         "resumen": resumen,
+        # Dejo constancia de si el texto es del modelo o del supervisor
+        "corregido": corregido,
         "aprobado_por": "supervisor",
     }
     CARPETA_REGISTROS.mkdir(exist_ok=True)

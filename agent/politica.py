@@ -2,7 +2,8 @@
 
 El agente propone, pero una persona decide. La política la escribo yo en
 código, no la decide el modelo: las lecturas y las preguntas corren solas, y
-la acción que cambia algo en el sistema espera la aprobación del supervisor.
+la acción que cambia algo en el sistema espera al supervisor, que la aprueba,
+la corrige o la rechaza.
 
 Separo la decisión en pasos (revisar, aplicar_respuesta, aplicar_decision)
 para que el ciclo pueda pausarse cuando necesita a una persona y retomarse
@@ -87,10 +88,8 @@ def revisar(nombre: str, argumentos: dict, estado: dict) -> dict:
         "veredicto": estado["ultimo_analisis"]["veredicto"],
         "confianza": estado["ultimo_analisis"]["confianza"],
     }
-    if nivel == "aprobacion":
-        # Human in the Loop: freno acá hasta que el supervisor decida
-        return {"tipo": "aprobar", "propuesta": propuesta}
-    return listo(aplicar_decision(estado, propuesta, aprobado=True))
+    # Human in the Loop: freno acá hasta que el supervisor decida
+    return {"tipo": "aprobar", "propuesta": propuesta}
 
 
 def aplicar_respuesta(estado: dict, respuesta_usuario: str) -> dict:
@@ -106,18 +105,36 @@ def aplicar_respuesta(estado: dict, respuesta_usuario: str) -> dict:
     return observacion
 
 
-def aplicar_decision(estado: dict, propuesta: dict, aprobado: bool) -> dict:
-    """Recibo la decisión del supervisor y, solo si aprueba, ejecuto la acción."""
+def aplicar_decision(
+    estado: dict, propuesta: dict, aprobado: bool, resumen: str | None = None
+) -> dict:
+    """Recibo la decisión del supervisor y, solo si aprueba, ejecuto la acción.
+
+    Args:
+        estado: Video cargado y último análisis.
+        propuesta: Lo que propuso el agente.
+        aprobado: Si el supervisor aprueba el registro.
+        resumen: El resumen corregido por el supervisor, o None si no lo corrige.
+            Si rechaza, no lo uso: no se guarda nada.
+
+    Returns:
+        La observación para el modelo.
+    """
     if not aprobado:
         return {"rechazado": "El supervisor rechazó registrar el incidente. No se guardó nada."}
+    # Si el supervisor deja el mismo texto, no lo cuento como corrección
+    corregido = resumen is not None and resumen.strip() != propuesta["resumen"]
+    resumen_final = resumen.strip() if corregido else propuesta["resumen"]
     incidente = registrar_incidente(
-        estado["video"], estado["ultimo_analisis"], propuesta["resumen"]
+        estado["video"], estado["ultimo_analisis"], resumen_final, corregido
     )
-    # Al modelo le confirmo el registro sin pasarle el nombre del video
-    return {
-        "registrado": "El supervisor aprobó y el incidente quedó guardado en el registro.",
-        "fecha": incidente["fecha"],
-    }
+    aviso = (
+        "El supervisor corrigió el resumen, lo aprobó y el incidente quedó guardado con su versión."
+        if corregido
+        else "El supervisor aprobó y el incidente quedó guardado en el registro."
+    )
+    # Al modelo le confirmo el registro y el resumen final, sin pasarle el nombre del video
+    return {"registrado": aviso, "resumen": resumen_final, "fecha": incidente["fecha"]}
 
 
 def listo(observacion: dict) -> dict:

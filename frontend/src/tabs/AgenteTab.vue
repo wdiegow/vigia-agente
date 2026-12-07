@@ -1,7 +1,7 @@
 <script setup>
 // Pestaña Agente: el supervisor conversa con el agente de Vigía. El agente
 // corre en el backend; acá solo muestro en qué quedó y le paso lo que pide:
-// una respuesta (texto o video) o la decisión de aprobar o rechazar.
+// una respuesta (texto o video) o la decisión de aprobar, corregir o rechazar.
 import { computed, nextTick, ref } from 'vue'
 import { useApi } from '../composables/useApi.js'
 import { useIncidentes } from '../composables/useIncidentes.js'
@@ -19,6 +19,9 @@ const cargando = ref(false)
 const error = ref('')
 const chat = ref(null)
 const selectorArchivo = ref(null)
+// Mientras el supervisor corrige, edito acá el resumen que propuso el agente
+const corrigiendo = ref(false)
+const resumenCorregido = ref('')
 
 const estado = computed(() => situacion.value?.estado ?? 'nuevo')
 const esperaAprobacion = computed(() => estado.value === 'esperando_aprobacion')
@@ -86,10 +89,18 @@ async function enviar() {
 }
 
 /** Le paso al agente la decisión del supervisor y actualizo la campanita. */
-async function decidir(aprobado) {
-  await agregar({ de: 'usuario', texto: aprobado ? 'Apruebo el registro.' : 'Rechazo el registro.' })
-  await conAgente(() => api.aprobarAgente(sesion.value, aprobado))
+async function decidir(aprobado, resumen = null) {
+  const decision = resumen ? `Corrijo el resumen y apruebo: «${resumen}»` : aprobado ? 'Apruebo el registro.' : 'Rechazo el registro.'
+  await agregar({ de: 'usuario', texto: decision })
+  corrigiendo.value = false
+  await conAgente(() => api.aprobarAgente(sesion.value, aprobado, resumen))
   if (aprobado) await cargar()
+}
+
+/** Abro el resumen del agente para que el supervisor lo corrija antes de aprobar. */
+function corregir() {
+  resumenCorregido.value = situacion.value.propuesta.resumen
+  corrigiendo.value = true
 }
 
 /** Le pido al agente que vuelva a intentar el paso en el que Gemini no respondió. */
@@ -144,11 +155,19 @@ cargar()
           <div v-if="esperaAprobacion" class="aprobacion">
             <span class="folio">REQUIERE TU APROBACIÓN</span>
             <h3>Registrar incidente</h3>
-            <p>{{ situacion.propuesta.resumen }}</p>
+            <textarea v-if="corrigiendo" v-model="resumenCorregido" rows="3" :maxlength="MAX_TEXTO"
+              aria-label="Resumen corregido" />
+            <p v-else>{{ situacion.propuesta.resumen }}</p>
             <p class="datos">Veredicto: <span class="badge" :class="situacion.propuesta.veredicto">{{ textoVeredicto(situacion.propuesta.veredicto) }}</span>
               · Confianza: <strong>{{ porcentaje(situacion.propuesta.confianza) }}</strong></p>
-            <div class="acciones">
+            <div v-if="corrigiendo" class="acciones">
+              <button type="button" class="aprobar" :disabled="cargando || !resumenCorregido.trim()"
+                @click="decidir(true, resumenCorregido.trim())">Aprobar corregido</button>
+              <button type="button" :disabled="cargando" @click="corrigiendo = false">Cancelar</button>
+            </div>
+            <div v-else class="acciones">
               <button type="button" class="aprobar" :disabled="cargando" @click="decidir(true)">Aprobar</button>
+              <button type="button" :disabled="cargando" @click="corregir">Corregir</button>
               <button type="button" :disabled="cargando" @click="decidir(false)">Rechazar</button>
             </div>
           </div>

@@ -181,7 +181,7 @@ def test_flujo_completo_con_aprobacion_del_supervisor(
     )
 
     respuesta, bitacora = agente.ejecutar_agente(
-        "Revisá la grabación", "camara.avi", sin_preguntas, lambda propuesta: True
+        "Revisá la grabación", "camara.avi", sin_preguntas, lambda propuesta: (True, None)
     )
 
     assert respuesta == "Incidente registrado."
@@ -189,6 +189,27 @@ def test_flujo_completo_con_aprobacion_del_supervisor(
     assert json.loads(incidentes[0])["resumen"] == "Pelea entre los segundos 0 y 5."
     assert "registrado" in bitacora[1]["acciones"][0]["observacion"]
 
+
+
+def test_el_supervisor_corrige_el_resumen_y_el_agente_lo_lee(
+    gemini, registros_temporales: Path
+) -> None:
+    gemini(
+        turno(pide("analizar_video")),
+        turno(pide("registrar_incidente", resumen="Pelea en el pasillo.")),
+        turno(responde("Quedó registrado con la corrección del supervisor.")),
+    )
+    sesion = agente.SesionAgente("Revisa la grabación", "camara.avi")
+    assert sesion.avanzar()["estado"] == "esperando_aprobacion"
+
+    situacion = sesion.decidir(True, resumen="Forcejeo en la entrada.")
+
+    assert situacion["estado"] == "terminado"
+    incidente = json.loads((registros_temporales / "incidentes.jsonl").read_text(encoding="utf-8"))
+    assert incidente["resumen"] == "Forcejeo en la entrada."
+    # La corrección vuelve al modelo como observación, así no repite el resumen viejo
+    observacion = sesion.bitacora[1]["acciones"][0]["observacion"]
+    assert observacion["resumen"] == "Forcejeo en la entrada."
 
 def test_al_llegar_al_tope_cierra_sin_herramientas(gemini, registros_temporales: Path) -> None:
     falso = gemini(

@@ -60,6 +60,9 @@ export function useApi() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ aprobado }),
       }),
+    // Si Gemini no respondió, le pido al agente que intente ese paso otra vez
+    reintentarAgente: (sesion) =>
+      request(`/agente/${encodeURIComponent(sesion)}/reintentar`, { method: 'POST' }),
     incidentes: () => request('/incidentes'),
   }
 }

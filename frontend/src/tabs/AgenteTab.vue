@@ -5,7 +5,7 @@
 import { computed, nextTick, ref } from 'vue'
 import { useApi } from '../composables/useApi.js'
 import { useIncidentes } from '../composables/useIncidentes.js'
-import { mensajeDelAgente, porcentaje, textoObservacion, textoVeredicto } from '../lib/agente.js'
+import { MAX_TEXTO, mensajeDelAgente, porcentaje, textoObservacion, textoVeredicto } from '../lib/agente.js'
 
 const api = useApi()
 const { incidentes, total, cargar } = useIncidentes()
@@ -22,12 +22,14 @@ const selectorArchivo = ref(null)
 
 const estado = computed(() => situacion.value?.estado ?? 'nuevo')
 const esperaAprobacion = computed(() => estado.value === 'esperando_aprobacion')
+const falloGemini = computed(() => estado.value === 'error')
 const bitacora = computed(() => situacion.value?.bitacora ?? [])
 const indicacion = computed(() => ({
   nuevo: 'Describe qué pasó y qué grabación quieres revisar',
   esperando_respuesta: 'Responde al agente o adjunta el video',
   esperando_aprobacion: 'Esperando tu decisión…',
   terminado: 'Escribe un pedido nuevo para otra revisión',
+  error: 'Reintenta o escribe un pedido nuevo',
 })[estado.value])
 
 /** Agrego un mensaje al chat y bajo hasta el final para que se vea. */
@@ -90,6 +92,11 @@ async function decidir(aprobado) {
   if (aprobado) await cargar()
 }
 
+/** Le pido al agente que vuelva a intentar el paso en el que Gemini no respondió. */
+async function reintentar() {
+  await conAgente(() => api.reintentarAgente(sesion.value))
+}
+
 function elegirArchivo(evento) {
   archivo.value = evento.target.files?.[0] ?? null
   error.value = ''
@@ -123,6 +130,7 @@ cargar()
 
           <details v-if="bitacora.length" class="razonamiento">
             <summary>Razonamiento · {{ bitacora.length }} {{ bitacora.length === 1 ? 'paso' : 'pasos' }} (pensamiento → acción → observación)</summary>
+            <p class="nota">El pensamiento es el resumen interno de Gemini; el modelo lo escribe en inglés aunque responda en español.</p>
             <ol>
               <li v-for="paso in bitacora" :key="paso.numero">
                 <p v-if="paso.pensamiento" class="pensamiento">{{ paso.pensamiento }}</p>
@@ -145,11 +153,16 @@ cargar()
             </div>
           </div>
 
+          <div v-if="falloGemini && !cargando" class="fallo" role="alert">
+            <p>{{ situacion.error }}</p>
+            <button type="button" @click="reintentar">Reintentar</button>
+          </div>
+
           <p v-if="cargando" class="muted pensando">El agente está trabajando…</p>
         </div>
 
         <form class="agente-entrada" @submit.prevent="enviar">
-          <input v-model="texto" type="text" :placeholder="indicacion" :disabled="cargando || esperaAprobacion" aria-label="Mensaje para el agente">
+          <input v-model="texto" type="text" :maxlength="MAX_TEXTO" :placeholder="indicacion" :disabled="cargando || esperaAprobacion" aria-label="Mensaje para el agente">
           <label class="adjuntar" :class="{ inactivo: cargando || esperaAprobacion }" title="Adjuntar video (mp4, avi o mov)">
             📎<span class="sr-only">Adjuntar video</span>
             <input ref="selectorArchivo" type="file" accept=".mp4,.avi,.mov" :disabled="cargando || esperaAprobacion" @change="elegirArchivo">

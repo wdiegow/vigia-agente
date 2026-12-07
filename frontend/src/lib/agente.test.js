@@ -15,6 +15,10 @@ describe('agente', () => {
     expect(mensajeDelAgente({ estado: 'esperando_aprobacion', propuesta: {} })).toBeNull()
   })
 
+  it('el error de Gemini tampoco es un mensaje: va en una tarjeta con reintentar', () => {
+    expect(mensajeDelAgente({ estado: 'error', error: 'Gemini no respondió.' })).toBeNull()
+  })
+
   it('traduce el veredicto y redondea la confianza', () => {
     expect(textoVeredicto('suspicious')).toBe('sospechoso')
     expect(textoVeredicto('normal')).toBe('normal')

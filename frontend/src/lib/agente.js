@@ -8,6 +8,9 @@ export function textoVeredicto(veredicto) {
   return VEREDICTOS[veredicto] ?? veredicto
 }
 
+// Mismo tope que el backend (MAX_TEXTO en api/agente.py)
+export const MAX_TEXTO = 1000
+
 /** Paso una confianza de 0 a 1 a porcentaje entero. */
 export function porcentaje(confianza) {
   return `${Math.round(confianza * 100)} %`
@@ -15,7 +18,8 @@ export function porcentaje(confianza) {
 
 /**
  * Armo el mensaje que el agente le muestra al usuario según en qué quedó la sesión.
- * Si espera una aprobación devuelvo null: eso lo muestro como tarjeta, no como mensaje.
+ * Si espera una aprobación o hubo un error, devuelvo null: eso lo muestro como
+ * tarjeta, con sus botones, no como mensaje.
  */
 export function mensajeDelAgente(situacion) {
   if (situacion.estado === 'esperando_respuesta') {

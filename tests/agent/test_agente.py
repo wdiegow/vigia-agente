@@ -1,0 +1,212 @@
+"""Tests de ReAct: el ciclo pensamiento → acción → observación, sin llamar de verdad a Gemini.
+
+Reemplazo generate_content por un Gemini falso que devuelve turnos armados a
+mano, en orden. Así pruebo las decisiones del bucle (cuándo para, qué ejecuta,
+qué guarda) sin gastar cuota ni depender de lo que conteste el modelo real.
+"""
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from google.genai import types
+
+import agente
+import politica
+
+
+def turno(*partes: types.Part) -> types.GenerateContentResponse:
+    """Armo un turno del modelo con las partes que le paso."""
+    return types.GenerateContentResponse(
+        candidates=[types.Candidate(content=types.Content(role="model", parts=list(partes)))]
+    )
+
+
+def pensamiento(texto: str) -> types.Part:
+    return types.Part(text=texto, thought=True)
+
+
+def pide(nombre: str, **argumentos) -> types.Part:
+    return types.Part(function_call=types.FunctionCall(name=nombre, args=argumentos))
+
+
+def responde(texto: str) -> types.Part:
+    return types.Part(text=texto)
+
+
+class GeminiFalso:
+    """Devuelvo los turnos en orden y anoto con qué configuración me llamaron."""
+
+    def __init__(self, turnos: list[types.GenerateContentResponse]) -> None:
+        self.turnos = list(turnos)
+        self.llamadas = []
+
+    def generate_content(self, model, contents, config):
+        self.llamadas.append({"contents": contents, "config": config})
+        return self.turnos.pop(0)
+
+
+@pytest.fixture
+def gemini(monkeypatch: pytest.MonkeyPatch):
+    """Me deja cargar los turnos que va a devolver el Gemini falso en cada test."""
+
+    def cargar(*turnos: types.GenerateContentResponse) -> GeminiFalso:
+        falso = GeminiFalso(turnos)
+        # Reemplazo el cliente entero: su atributo models no se puede pisar
+        monkeypatch.setattr(agente, "cliente", SimpleNamespace(models=falso))
+        return falso
+
+    return cargar
+
+
+@pytest.fixture(autouse=True)
+def vigia_falsa(monkeypatch: pytest.MonkeyPatch, analisis_sospechoso: dict) -> list:
+    """Reemplazo la llamada a Vigía y anoto qué videos se analizaron."""
+    analizados = []
+
+    def analizar(ruta: str) -> dict:
+        analizados.append(ruta)
+        return analisis_sospechoso
+
+    monkeypatch.setattr(politica, "analizar_video", analizar)
+    return analizados
+
+
+def sin_preguntas(pregunta: str) -> str:
+    raise AssertionError("No esperaba una pregunta al usuario")
+
+
+def sin_aprobacion(propuesta: dict) -> bool:
+    raise AssertionError("No esperaba un pedido de aprobación")
+
+
+def test_si_el_modelo_no_pide_herramientas_el_ciclo_termina(gemini, registros_temporales: Path) -> None:
+    falso = gemini(turno(pensamiento("Es un saludo."), responde("Hola, ¿qué video reviso?")))
+
+    respuesta, bitacora = agente.ejecutar_agente("Hola", None, sin_preguntas, sin_aprobacion)
+
+    assert respuesta == "Hola, ¿qué video reviso?"
+    assert bitacora == []
+    assert len(falso.llamadas) == 1
+
+
+def test_el_ciclo_ejecuta_lo_que_pide_y_le_devuelve_la_observacion(
+    gemini, vigia_falsa: list, analisis_sospechoso: dict
+) -> None:
+    falso = gemini(
+        turno(pensamiento("Tengo que analizar."), pide("analizar_video")),
+        turno(responde("Vigía detectó una pelea.")),
+    )
+
+    respuesta, bitacora = agente.ejecutar_agente("¿Hubo pelea?", "camara.avi", sin_preguntas, sin_aprobacion)
+
+    assert respuesta == "Vigía detectó una pelea."
+    assert vigia_falsa == ["camara.avi"]
+    assert bitacora == [
+        {
+            "numero": 1,
+            "pensamiento": "Tengo que analizar.",
+            "acciones": [
+                {"herramienta": "analizar_video", "entrada": {}, "observacion": analisis_sospechoso},
+            ],
+        }
+    ]
+    # En la segunda vuelta el modelo ya tiene la observación en su historial
+    observaciones = [
+        parte.function_response.response
+        for mensaje in falso.llamadas[1]["contents"]
+        for parte in mensaje.parts
+        if parte.function_response
+    ]
+    assert observaciones == [analisis_sospechoso]
+
+
+def test_ejecuta_todos_los_pedidos_de_un_mismo_turno(gemini, vigia_falsa: list) -> None:
+    gemini(
+        turno(pide("analizar_video"), pide("pedir_informacion", pregunta="¿Algo más?")),
+        turno(responde("Listo.")),
+    )
+
+    _, bitacora = agente.ejecutar_agente(
+        "¿Hubo pelea?", "camara.avi", lambda pregunta: "nada más", sin_aprobacion
+    )
+
+    assert [accion["herramienta"] for accion in bitacora[0]["acciones"]] == [
+        "analizar_video",
+        "pedir_informacion",
+    ]
+
+
+def test_sin_video_el_modelo_pregunta_y_despues_analiza(
+    gemini, vigia_falsa: list, video_valido: Path
+) -> None:
+    gemini(
+        turno(pide("pedir_informacion", pregunta="¿Qué video analizo?")),
+        turno(pide("analizar_video")),
+        turno(responde("Vigía detectó una pelea.")),
+    )
+
+    respuesta, _ = agente.ejecutar_agente(
+        "¿Hubo pelea?", None, lambda pregunta: str(video_valido), sin_aprobacion
+    )
+
+    assert respuesta == "Vigía detectó una pelea."
+    assert vigia_falsa == [str(video_valido)]
+
+
+def test_flujo_completo_con_aprobacion_del_supervisor(
+    gemini, registros_temporales: Path
+) -> None:
+    gemini(
+        turno(pide("analizar_video")),
+        turno(pide("registrar_incidente", resumen="Pelea entre los segundos 0 y 5.")),
+        turno(responde("Incidente registrado.")),
+    )
+
+    respuesta, bitacora = agente.ejecutar_agente(
+        "Revisá la grabación", "camara.avi", sin_preguntas, lambda propuesta: True
+    )
+
+    assert respuesta == "Incidente registrado."
+    incidentes = (registros_temporales / "incidentes.jsonl").read_text(encoding="utf-8").splitlines()
+    assert json.loads(incidentes[0])["resumen"] == "Pelea entre los segundos 0 y 5."
+    assert "registrado" in bitacora[1]["acciones"][0]["observacion"]
+
+
+def test_al_llegar_al_tope_cierra_sin_herramientas(gemini, registros_temporales: Path) -> None:
+    falso = gemini(
+        turno(pide("analizar_video")),
+        turno(pide("analizar_video")),
+        turno(responde("Se detectó una pelea, pero no terminé de revisar.")),
+    )
+
+    respuesta, bitacora = agente.ejecutar_agente(
+        "¿Hubo pelea?", "camara.avi", sin_preguntas, sin_aprobacion, max_pasos=2
+    )
+
+    assert respuesta.startswith("(Respuesta incompleta: llegué al tope de 2 pasos.)")
+    assert "no terminé de revisar" in respuesta
+    assert len(bitacora) == 2
+    # La llamada de cierre no lleva herramientas: el modelo solo puede responder
+    cierre = falso.llamadas[-1]
+    assert cierre["config"].tools is None
+    assert "Bitácora:" in cierre["contents"]
+
+
+def test_cada_ejecucion_deja_una_bitacora_guardada(gemini, registros_temporales: Path) -> None:
+    gemini(turno(pide("analizar_video")), turno(responde("Listo.")))
+
+    agente.ejecutar_agente("¿Hubo pelea?", "camara.avi", sin_preguntas, sin_aprobacion)
+
+    archivos = list((registros_temporales / "bitacoras").glob("*.json"))
+    assert len(archivos) == 1
+    registro = json.loads(archivos[0].read_text(encoding="utf-8"))
+    assert registro["ruta"] == ["analizar_video"]
+    assert registro["respuesta"] == "Listo."
+
+
+def test_la_configuracion_pide_los_pensamientos_del_modelo() -> None:
+    # Sin esto, gemini-3.5-flash-lite no devuelve pensamientos y ReAct no se ve
+    assert agente.CONFIGURACION.thinking_config.include_thoughts is True
+    assert agente.CONFIGURACION.thinking_config.thinking_budget > 0

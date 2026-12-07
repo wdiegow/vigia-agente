@@ -43,7 +43,7 @@ FICHA_ANALIZAR = types.FunctionDeclaration(
 FICHA_PEDIR = types.FunctionDeclaration(
     name="pedir_informacion",
     description=(
-        "Le hace una pregunta al usuario y devuelve su respuesta. Usala cuando falta "
+        "Le hace una pregunta al usuario y devuelve su respuesta. Úsala cuando falta "
         "el video o cuando el pedido no alcanza para saber qué hacer."
     ),
     parameters_json_schema={
@@ -62,7 +62,7 @@ FICHA_REGISTRAR = types.FunctionDeclaration(
     name="registrar_incidente",
     description=(
         "Propone registrar un incidente formal en Vigía con la evidencia del último "
-        "análisis. Un supervisor tiene que aprobarlo antes de que se guarde. Usala solo "
+        "análisis. Un supervisor tiene que aprobarlo antes de que se guarde. Úsala solo "
         "después de analizar_video y si hay evidencia de pelea."
     ),
     parameters_json_schema={
@@ -96,7 +96,7 @@ def validar_video(ruta: str) -> str | None:
     """
     archivo = Path(ruta)
     if archivo.suffix.lower() not in FORMATOS_PERMITIDOS:
-        return f"Formato no permitido: usá {', '.join(FORMATOS_PERMITIDOS)}."
+        return f"Formato no permitido: usa {', '.join(FORMATOS_PERMITIDOS)}."
     if not archivo.is_file():
         return "No encuentro ese archivo."
     return None

@@ -9,7 +9,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from herramientas import CARPETA_REGISTROS
+from agent.herramientas import CARPETA_REGISTROS
 
 
 def texto_de_bitacora(bitacora: list[dict]) -> str:

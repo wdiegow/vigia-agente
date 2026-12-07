@@ -12,8 +12,8 @@ from types import SimpleNamespace
 import pytest
 from google.genai import types
 
-import agente
-import politica
+from agent import agente
+from agent import politica
 
 
 def turno(*partes: types.Part) -> types.GenerateContentResponse:
@@ -210,3 +210,95 @@ def test_la_configuracion_pide_los_pensamientos_del_modelo() -> None:
     # Sin esto, gemini-3.5-flash-lite no devuelve pensamientos y ReAct no se ve
     assert agente.CONFIGURACION.thinking_config.include_thoughts is True
     assert agente.CONFIGURACION.thinking_config.thinking_budget > 0
+
+
+# ── SesionAgente: pausar y retomar, como lo usa la web ──
+
+def test_la_sesion_se_pausa_para_preguntar_y_retoma_con_la_respuesta(
+    gemini, vigia_falsa: list, video_valido: Path
+) -> None:
+    gemini(
+        turno(pensamiento("Falta el video."), pide("pedir_informacion", pregunta="¿Qué video analizo?")),
+        turno(pide("analizar_video")),
+        turno(responde("Vigía detectó una pelea.")),
+    )
+    sesion = agente.SesionAgente("¿Hubo pelea?", None)
+
+    situacion = sesion.avanzar()
+    assert situacion["estado"] == "esperando_respuesta"
+    assert situacion["pregunta"] == "¿Qué video analizo?"
+    # Mientras espera, ya se ve lo que el agente pensó en el paso en curso
+    assert situacion["bitacora"][0]["pensamiento"] == "Falta el video."
+    assert vigia_falsa == []
+
+    situacion = sesion.responder(str(video_valido))
+    assert situacion["estado"] == "terminado"
+    assert situacion["respuesta"] == "Vigía detectó una pelea."
+    assert vigia_falsa == [str(video_valido)]
+
+
+def test_la_sesion_se_pausa_para_aprobar_y_retoma_con_la_decision(
+    gemini, registros_temporales: Path
+) -> None:
+    gemini(
+        turno(pide("analizar_video")),
+        turno(pide("registrar_incidente", resumen="Pelea en el pasillo.")),
+        turno(responde("El supervisor rechazó el registro.")),
+    )
+    sesion = agente.SesionAgente("Revisa la grabación", "camara.avi")
+
+    situacion = sesion.avanzar()
+    assert situacion["estado"] == "esperando_aprobacion"
+    assert situacion["propuesta"]["resumen"] == "Pelea en el pasillo."
+
+    situacion = sesion.decidir(False)
+    assert situacion["estado"] == "terminado"
+    assert not (registros_temporales / "incidentes.jsonl").exists()
+    assert "rechazado" in sesion.bitacora[1]["acciones"][0]["observacion"]
+
+
+def test_al_retomar_termina_los_pedidos_que_quedaron_del_turno(gemini, vigia_falsa: list) -> None:
+    falso = gemini(
+        turno(pide("pedir_informacion", pregunta="¿Cámara?"), pide("analizar_video")),
+        turno(responde("Listo.")),
+    )
+    sesion = agente.SesionAgente("¿Hubo pelea?", "camara.avi")
+
+    assert sesion.avanzar()["estado"] == "esperando_respuesta"
+    # El segundo pedido del turno todavía no se ejecutó
+    assert vigia_falsa == []
+
+    sesion.responder("la del pasillo")
+    assert vigia_falsa == ["camara.avi"]
+    assert [accion["herramienta"] for accion in sesion.bitacora[0]["acciones"]] == [
+        "pedir_informacion",
+        "analizar_video",
+    ]
+    # El modelo recibe las dos observaciones juntas, en un solo mensaje
+    mensaje = falso.llamadas[1]["contents"][2]
+    assert [parte.function_response.name for parte in mensaje.parts] == [
+        "pedir_informacion",
+        "analizar_video",
+    ]
+
+
+def test_no_se_puede_responder_si_el_agente_no_pregunto(gemini) -> None:
+    gemini(turno(responde("Hola.")))
+    sesion = agente.SesionAgente("Hola", None)
+    sesion.avanzar()
+
+    with pytest.raises(ValueError):
+        sesion.responder("algo")
+    with pytest.raises(ValueError):
+        sesion.decidir(True)
+
+
+def test_avanzar_sin_respuesta_no_vuelve_a_llamar_al_modelo(gemini) -> None:
+    falso = gemini(turno(pide("pedir_informacion", pregunta="¿Qué video?")))
+    sesion = agente.SesionAgente("¿Hubo pelea?", None)
+
+    sesion.avanzar()
+    situacion = sesion.avanzar()
+
+    assert situacion["estado"] == "esperando_respuesta"
+    assert len(falso.llamadas) == 1

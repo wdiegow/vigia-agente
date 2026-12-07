@@ -1,27 +1,19 @@
 """Preparo el entorno de los tests del agente.
 
-El agente se ejecuta como script (python agent/main.py), así que sus módulos
-se importan entre sí por nombre ("from herramientas import ..."). Para que
-los tests los encuentren, agrego la carpeta agent/ al sys.path.
-
 Ningún test llama de verdad a Gemini ni a la API de Vigía: los reemplazo
 por respuestas falsas en cada test.
 """
 
 import os
-import sys
 from pathlib import Path
 
 import pytest
 
-CARPETA_AGENTE = Path(__file__).resolve().parents[2] / "agent"
-sys.path.insert(0, str(CARPETA_AGENTE))
-
 # El cliente de Gemini pide una clave al crearse; en los tests nunca se usa de verdad
 os.environ.setdefault("GEMINI_API_KEY", "clave-de-prueba")
 
-import bitacora  # noqa: E402
-import herramientas  # noqa: E402
+from agent import bitacora  # noqa: E402
+from agent import herramientas  # noqa: E402
 
 
 @pytest.fixture(autouse=True)

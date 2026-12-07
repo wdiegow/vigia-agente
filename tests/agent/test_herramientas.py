@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-import herramientas
-from herramientas import (
+from agent import herramientas
+from agent.herramientas import (
     FICHAS,
     analizar_video,
     procesar_respuesta,

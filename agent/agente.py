@@ -11,9 +11,9 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 
-from bitacora import guardar_bitacora, texto_de_bitacora
-from herramientas import FICHAS
-from politica import ejecutar_herramienta
+from agent.bitacora import guardar_bitacora, texto_de_bitacora
+from agent.herramientas import FICHAS
+from agent.politica import aplicar_decision, aplicar_respuesta, revisar
 
 load_dotenv()
 cliente = genai.Client()
@@ -22,24 +22,24 @@ MODELO = "gemini-3.5-flash-lite"
 
 # Le doy al modelo su rol y sus reglas: sin esto, con herramientas en la mano, puede hacer desastres
 INSTRUCCIONES = (
-    "Sos el asistente de Vigía, un sistema que revisa videos de cámaras de seguridad "
-    "en busca de peleas. Respondé siempre en español.\n"
+    "Eres el asistente de Vigía, un sistema que revisa videos de cámaras de seguridad "
+    "en busca de peleas. Responde siempre en español neutro.\n"
     "Reglas:\n"
-    "- Para saber si hay una pelea, usá analizar_video. Nunca inventes un resultado.\n"
-    "- Si falta el video o el pedido no se entiende, usá pedir_informacion para "
+    "- Para saber si hay una pelea, usa analizar_video. Nunca inventes un resultado.\n"
+    "- Si falta el video o el pedido no se entiende, usa pedir_informacion para "
     "preguntarle al usuario. No respondas con una pregunta en texto.\n"
-    "- Basá tu respuesta solo en lo que devuelve analizar_video, y aclará que el "
+    "- Basa tu respuesta solo en lo que devuelve analizar_video, y aclara que el "
     "resultado de Vigía necesita revisión humana.\n"
-    "- Si el análisis muestra evidencia de pelea, proponé registrar_incidente con un "
+    "- Si el análisis muestra evidencia de pelea, propón registrar_incidente con un "
     "resumen corto. Un supervisor lo aprueba o lo rechaza; si lo rechaza, no insistas "
-    "y contale al usuario.\n"
-    "- Pensá en español."
+    "y cuéntaselo al usuario.\n"
+    "- Piensa en español."
 )
 
 # Si se acaban los pasos, le pido al modelo que cierre solo con lo que ya averiguó
 INSTRUCCIONES_CIERRE = (
-    "Sos el asistente de Vigía. El agente se detuvo porque llegó al tope de pasos. "
-    "Con la bitácora que recibís, y nada más, respondé en español: qué se sabe, "
+    "Eres el asistente de Vigía. El agente se detuvo porque llegó al tope de pasos. "
+    "Con la bitácora que recibes, y nada más, responde en español neutro: qué se sabe, "
     "qué faltó averiguar y que el resultado necesita revisión humana. "
     "No inventes datos que no estén en la bitácora."
 )
@@ -57,6 +57,141 @@ CONFIGURACION = types.GenerateContentConfig(
 MAX_PASOS = 6
 
 
+class SesionAgente:
+    """Una conversación con el agente que se puede pausar y retomar.
+
+    El ciclo ReAct corre hasta que el modelo responde o hasta que necesita a
+    una persona (una respuesta del usuario o la aprobación del supervisor).
+    Ahí me detengo y guardo todo en la sesión: este es el punto de control.
+    Cuando la persona contesta, retomo desde donde quedé.
+    """
+
+    def __init__(self, pedido: str, video: str | None, max_pasos: int = MAX_PASOS) -> None:
+        self.pedido = pedido
+        self.video_inicial = video
+        self.max_pasos = max_pasos
+        self.historial = [types.Content(role="user", parts=[types.Part(text=pedido)])]
+        self.bitacora = []
+        # Guardo acá lo que el agente va sabiendo: el video cargado y el último análisis real
+        self.estado = {"video": video, "ultimo_analisis": None}
+        self.numero = 0
+        # Paso en curso, pedidos del turno que faltan ejecutar y observaciones ya listas
+        self.paso = None
+        self.pendientes = []
+        self.observaciones = []
+        # Qué estoy esperando de una persona, o None si no espero nada
+        self.espera = None
+        self.respuesta_final = None
+
+    def avanzar(self) -> dict:
+        """Sigo el ciclo hasta terminar o hasta necesitar a una persona."""
+        if self.respuesta_final is not None or self.espera is not None:
+            return self.situacion()
+
+        while True:
+            # 2. Acción: ejecuto TODOS los pedidos del turno, pasando antes por la política
+            while self.pendientes:
+                nombre, argumentos = self.pendientes[0]
+                print("Acción:", nombre, argumentos)
+                revision = revisar(nombre, argumentos, self.estado)
+                if revision["tipo"] != "listo":
+                    # Necesito a una persona: freno acá y guardo qué espero
+                    self.espera = revision
+                    return self.situacion()
+                self.anotar_observacion(revision["observacion"])
+
+            if self.paso is not None:
+                # Devuelvo todas las observaciones del turno juntas, en un solo mensaje
+                self.historial.append(types.Content(role="user", parts=self.observaciones))
+                self.bitacora.append(self.paso)
+                self.paso, self.observaciones = None, []
+
+            if self.numero >= self.max_pasos:
+                # Gasté todos los pasos sin una respuesta final: cierro con lo averiguado
+                return self.terminar(
+                    cerrar_con_lo_averiguado(self.pedido, self.bitacora, self.max_pasos)
+                )
+
+            self.numero += 1
+            # Gemini lee todo el historial y decide: responder, analizar, preguntar o proponer
+            respuesta = cliente.models.generate_content(
+                model=MODELO, contents=self.historial, config=CONFIGURACION
+            )
+            # Guardo el turno del modelo tal cual, con lo que pensó y lo que pidió
+            self.historial.append(respuesta.candidates[0].content)
+
+            # 1. Pensamiento: leo el resumen de lo que razonó el modelo
+            pensamiento = pensamientos_de(respuesta)
+            print(f"\n── Paso {self.numero} ──")
+            print("Pensamiento:", pensamiento or "(sin resumen)")
+
+            # Condición de salida: si no pide ninguna acción, el texto es la respuesta final
+            if not respuesta.function_calls:
+                return self.terminar(respuesta.text)
+
+            self.paso = {"numero": self.numero, "pensamiento": pensamiento, "acciones": []}
+            self.pendientes = [
+                (llamada.name, dict(llamada.args or {})) for llamada in respuesta.function_calls
+            ]
+
+    def responder(self, respuesta_usuario: str) -> dict:
+        """Recibo la respuesta del usuario a la pregunta del agente y retomo el ciclo."""
+        if self.espera is None or self.espera["tipo"] != "preguntar":
+            raise ValueError("El agente no está esperando una respuesta.")
+        self.retomar(aplicar_respuesta(self.estado, respuesta_usuario))
+        return self.avanzar()
+
+    def decidir(self, aprobado: bool) -> dict:
+        """Recibo la decisión del supervisor sobre la acción propuesta y retomo el ciclo."""
+        if self.espera is None or self.espera["tipo"] != "aprobar":
+            raise ValueError("El agente no está esperando una aprobación.")
+        self.retomar(aplicar_decision(self.estado, self.espera["propuesta"], aprobado))
+        return self.avanzar()
+
+    def retomar(self, observacion: dict) -> None:
+        """Cierro la espera con la observación que armé a partir de lo que dijo la persona."""
+        self.espera = None
+        self.anotar_observacion(observacion)
+
+    def anotar_observacion(self, observacion: dict) -> None:
+        """3. Observación: anoto lo que devolvió la herramienta para que el modelo lo lea."""
+        nombre, argumentos = self.pendientes.pop(0)
+        print("Observación:", observacion)
+        self.paso["acciones"].append(
+            {"herramienta": nombre, "entrada": argumentos, "observacion": observacion}
+        )
+        self.observaciones.append(
+            types.Part.from_function_response(name=nombre, response=observacion)
+        )
+
+    def terminar(self, respuesta: str) -> dict:
+        """Guardo la respuesta final y la bitácora de esta ejecución."""
+        self.respuesta_final = respuesta
+        guardar_bitacora(self.pedido, self.video_inicial, self.bitacora, respuesta)
+        return self.situacion()
+
+    def situacion(self) -> dict:
+        """Cuento en qué quedó la sesión: terminada o esperando a una persona.
+
+        Incluyo el paso en curso en la bitácora, así quien me mira ve lo que el
+        agente ya pensó e hizo antes de frenar.
+        """
+        bitacora = self.bitacora + ([self.paso] if self.paso is not None else [])
+        if self.respuesta_final is not None:
+            return {"estado": "terminado", "respuesta": self.respuesta_final, "bitacora": bitacora}
+        if self.espera["tipo"] == "preguntar":
+            return {
+                "estado": "esperando_respuesta",
+                "pregunta": self.espera["pregunta"],
+                "bitacora": bitacora,
+            }
+        return {
+            "estado": "esperando_aprobacion",
+            "propuesta": self.espera["propuesta"],
+            "bitacora": bitacora,
+        }
+
+
 def ejecutar_agente(
     pedido: str,
     video: str | None,
@@ -64,10 +199,7 @@ def ejecutar_agente(
     aprobar: Callable[[dict], bool],
     max_pasos: int = MAX_PASOS,
 ) -> tuple[str, list[dict]]:
-    """Corro el ciclo ReAct hasta que el modelo responda o se acaben los pasos.
-
-    No depende de la terminal: quien me llama me pasa cómo preguntarle al
-    usuario y cómo pedirle aprobación (input() en la terminal, la interfaz en la web).
+    """Corro una sesión completa cuando la persona contesta en el momento, como en la terminal.
 
     Args:
         pedido: Lo que escribió el usuario.
@@ -79,57 +211,14 @@ def ejecutar_agente(
     Returns:
         La respuesta final y la bitácora con cada paso.
     """
-    historial = [types.Content(role="user", parts=[types.Part(text=pedido)])]
-    bitacora = []
-    # Guardo acá lo que el agente va sabiendo: el video cargado y el último análisis real
-    estado = {"video": video, "ultimo_analisis": None}
-    respuesta_final = None
-
-    for numero in range(1, max_pasos + 1):
-        # Gemini lee todo el historial y decide: responder, analizar, preguntar o proponer
-        respuesta = cliente.models.generate_content(
-            model=MODELO, contents=historial, config=CONFIGURACION
-        )
-        # Guardo el turno del modelo tal cual, con lo que pensó y lo que pidió
-        historial.append(respuesta.candidates[0].content)
-
-        # 1. Pensamiento: leo el resumen de lo que razonó el modelo
-        pensamiento = pensamientos_de(respuesta)
-        print(f"\n── Paso {numero} ──")
-        print("Pensamiento:", pensamiento or "(sin resumen)")
-
-        # Condición de salida: si no pide ninguna acción, el texto es la respuesta final
-        if not respuesta.function_calls:
-            respuesta_final = respuesta.text
-            break
-
-        paso = {"numero": numero, "pensamiento": pensamiento, "acciones": []}
-        resultados = []
-        for llamada in respuesta.function_calls:
-            # 2. Acción: ejecuto TODOS los pedidos del turno, pasando antes por la política
-            argumentos = dict(llamada.args or {})
-            print("Acción:", llamada.name, argumentos)
-            resultado = ejecutar_herramienta(llamada.name, argumentos, estado, preguntar, aprobar)
-
-            # 3. Observación: anoto lo que devolvió la herramienta para que el modelo lo lea
-            print("Observación:", resultado)
-            paso["acciones"].append(
-                {"herramienta": llamada.name, "entrada": argumentos, "observacion": resultado}
-            )
-            resultados.append(
-                types.Part.from_function_response(name=llamada.name, response=resultado)
-            )
-
-        # Devuelvo todas las observaciones juntas, en un solo mensaje
-        historial.append(types.Content(role="user", parts=resultados))
-        bitacora.append(paso)
-
-    if respuesta_final is None:
-        # Si llego acá, gasté todos los pasos sin una respuesta final: cierro con lo averiguado
-        respuesta_final = cerrar_con_lo_averiguado(pedido, bitacora, max_pasos)
-
-    guardar_bitacora(pedido, video, bitacora, respuesta_final)
-    return respuesta_final, bitacora
+    sesion = SesionAgente(pedido, video, max_pasos)
+    situacion = sesion.avanzar()
+    while situacion["estado"] != "terminado":
+        if situacion["estado"] == "esperando_respuesta":
+            situacion = sesion.responder(preguntar(situacion["pregunta"]))
+        else:
+            situacion = sesion.decidir(aprobar(situacion["propuesta"]))
+    return situacion["respuesta"], sesion.bitacora
 
 
 def pensamientos_de(respuesta: types.GenerateContentResponse) -> str:

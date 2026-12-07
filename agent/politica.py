@@ -3,13 +3,16 @@
 El agente propone, pero una persona decide. La política la escribo yo en
 código, no la decide el modelo: las lecturas y las preguntas corren solas, y
 la acción que cambia algo en el sistema espera la aprobación del supervisor.
-"""
 
-from typing import Callable
+Separo la decisión en pasos (revisar, aplicar_respuesta, aplicar_decision)
+para que el ciclo pueda pausarse cuando necesita a una persona y retomarse
+cuando la persona contesta. En la terminal la respuesta llega enseguida; en la
+web puede llegar minutos después.
+"""
 
 import httpx
 
-from herramientas import analizar_video, procesar_respuesta, registrar_incidente
+from agent.herramientas import analizar_video, procesar_respuesta, registrar_incidente
 
 # Cada herramienta tiene un nivel. Si una herramienta no está acá, no se ejecuta
 POLITICA = {
@@ -19,64 +22,70 @@ POLITICA = {
 }
 
 
-def ejecutar_herramienta(
-    nombre: str,
-    argumentos: dict,
-    estado: dict,
-    preguntar: Callable[[str], str],
-    aprobar: Callable[[dict], bool],
-) -> dict:
-    """Ejecuto la herramienta que pidió el modelo, con los límites que pongo yo.
-
-    Antes de ejecutar, miro la política: si la herramienta no está, no la
-    ejecuto; si necesita aprobación, freno y le pregunto al supervisor.
+def revisar(nombre: str, argumentos: dict, estado: dict) -> dict:
+    """Miro la política y decido qué hacer con el pedido del modelo.
 
     Args:
         nombre: Nombre de la herramienta que pidió el modelo.
         argumentos: Argumentos que mandó el modelo.
         estado: Video cargado y último análisis; lo actualizo acá.
-        preguntar: Función para preguntarle al usuario.
-        aprobar: Función para pedirle aprobación al supervisor.
 
     Returns:
-        La observación para el modelo.
+        Uno de tres resultados:
+        {"tipo": "listo", "observacion": ...} si ya tengo la observación para el modelo,
+        {"tipo": "preguntar", "pregunta": ...} si necesito una respuesta del usuario,
+        {"tipo": "aprobar", "propuesta": ...} si necesito la decisión del supervisor.
     """
     nivel = POLITICA.get(nombre)
     if nivel is None:
         # Si pide una herramienta que no está en la política, no la ejecuto
-        return {"error": f"La herramienta {nombre} no está permitida."}
+        return listo({"error": f"La herramienta {nombre} no está permitida."})
 
     if nombre == "analizar_video":
         if estado["video"] is None:
             # No exploto: le aviso al modelo y que él decida qué hacer
-            return {"error": "Todavía no hay un video cargado."}
+            return listo({"error": "Todavía no hay un video cargado."})
         try:
             estado["ultimo_analisis"] = analizar_video(estado["video"])
         except httpx.HTTPError as error:
             # Si Vigía no responde, se lo cuento al modelo en vez de cortar el programa
-            return {"error": f"Vigía no respondió: {error}"}
-        return estado["ultimo_analisis"]
+            return listo({"error": f"Vigía no respondió: {error}"})
+        return listo(estado["ultimo_analisis"])
 
     if nombre == "pedir_informacion":
-        respuesta_usuario = preguntar(argumentos.get("pregunta", "")).strip()
-        observacion, video_nuevo = procesar_respuesta(respuesta_usuario)
-        if video_nuevo is not None:
-            # Video nuevo: el análisis anterior ya no vale para este video
-            estado["video"] = video_nuevo
-            estado["ultimo_analisis"] = None
-        return observacion
+        return {"tipo": "preguntar", "pregunta": argumentos.get("pregunta", "")}
 
     # registrar_incidente: reviso que haya evidencia antes de molestar al supervisor
     if estado["ultimo_analisis"] is None:
-        return {"error": "No hay un análisis de Vigía para respaldar el incidente."}
+        return listo({"error": "No hay un análisis de Vigía para respaldar el incidente."})
     propuesta = {
         "accion": nombre,
         "resumen": argumentos.get("resumen", ""),
         "veredicto": estado["ultimo_analisis"]["veredicto"],
         "confianza": estado["ultimo_analisis"]["confianza"],
     }
-    # Human in the Loop: freno acá hasta que el supervisor decida
-    if nivel == "aprobacion" and not aprobar(propuesta):
+    if nivel == "aprobacion":
+        # Human in the Loop: freno acá hasta que el supervisor decida
+        return {"tipo": "aprobar", "propuesta": propuesta}
+    return listo(aplicar_decision(estado, propuesta, aprobado=True))
+
+
+def aplicar_respuesta(estado: dict, respuesta_usuario: str) -> dict:
+    """Recibo la respuesta del usuario a pedir_informacion y armo la observación.
+
+    Si la respuesta es un video válido, pasa a ser el video cargado y el
+    análisis anterior deja de valer.
+    """
+    observacion, video_nuevo = procesar_respuesta(respuesta_usuario.strip())
+    if video_nuevo is not None:
+        estado["video"] = video_nuevo
+        estado["ultimo_analisis"] = None
+    return observacion
+
+
+def aplicar_decision(estado: dict, propuesta: dict, aprobado: bool) -> dict:
+    """Recibo la decisión del supervisor y, solo si aprueba, ejecuto la acción."""
+    if not aprobado:
         return {"rechazado": "El supervisor rechazó registrar el incidente. No se guardó nada."}
     incidente = registrar_incidente(
         estado["video"], estado["ultimo_analisis"], propuesta["resumen"]
@@ -86,3 +95,8 @@ def ejecutar_herramienta(
         "registrado": "El supervisor aprobó y el incidente quedó guardado en el registro.",
         "fecha": incidente["fecha"],
     }
+
+
+def listo(observacion: dict) -> dict:
+    """Envuelvo una observación que ya está lista para el modelo."""
+    return {"tipo": "listo", "observacion": observacion}

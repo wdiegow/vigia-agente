@@ -6,8 +6,18 @@ from pathlib import Path
 import httpx
 import pytest
 
-import politica
-from politica import POLITICA, ejecutar_herramienta
+from agent import politica
+from agent.politica import POLITICA, aplicar_decision, aplicar_respuesta, revisar
+
+
+def ejecutar_herramienta(nombre, argumentos, estado, preguntar, aprobar) -> dict:
+    """Recorro los pasos de la política como lo hace el ciclo cuando la persona contesta enseguida."""
+    revision = revisar(nombre, argumentos, estado)
+    if revision["tipo"] == "preguntar":
+        return aplicar_respuesta(estado, preguntar(revision["pregunta"]))
+    if revision["tipo"] == "aprobar":
+        return aplicar_decision(estado, revision["propuesta"], aprobar(revision["propuesta"]))
+    return revision["observacion"]
 
 
 def no_preguntar(pregunta: str) -> str:
@@ -157,3 +167,24 @@ def test_si_el_supervisor_aprueba_se_guarda_el_incidente(
     lineas = (registros_temporales / "incidentes.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(lineas) == 1
     assert json.loads(lineas[0])["resumen"] == "Pelea en el pasillo."
+
+
+# ── Pasos de la política: lo que permite pausar el ciclo en la web ──
+
+def test_revisar_pide_una_respuesta_sin_ejecutar_nada() -> None:
+    revision = revisar("pedir_informacion", {"pregunta": "¿Qué video?"}, estado_con())
+    assert revision == {"tipo": "preguntar", "pregunta": "¿Qué video?"}
+
+
+def test_revisar_frena_el_registro_sin_guardar_nada(
+    analisis_sospechoso: dict, registros_temporales: Path
+) -> None:
+    revision = revisar(
+        "registrar_incidente",
+        {"resumen": "Pelea."},
+        estado_con(video="camara.avi", analisis=analisis_sospechoso),
+    )
+    assert revision["tipo"] == "aprobar"
+    assert revision["propuesta"]["resumen"] == "Pelea."
+    # Hasta que el supervisor decide, no hay incidente guardado
+    assert not (registros_temporales / "incidentes.jsonl").exists()

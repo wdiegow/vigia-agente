@@ -1,12 +1,12 @@
 """Arranco el agente desde la terminal mientras desarrollo. En la entrega esto lo hace la web.
 
-Uso: python agent/main.py "<pedido>" [video]
+Uso: python -m agent.main "<pedido>" [video]
 """
 
 import sys
 
-from agente import ejecutar_agente
-from herramientas import validar_video
+from agent.agente import ejecutar_agente
+from agent.herramientas import validar_video
 
 
 def preguntar_en_terminal(pregunta: str) -> str:
@@ -19,14 +19,14 @@ def aprobar_en_terminal(propuesta: dict) -> bool:
     print("\n⚠ El agente propone registrar un incidente:")
     print(f"  Resumen: {propuesta['resumen']}")
     print(f"  Vigía: {propuesta['veredicto']} (confianza {propuesta['confianza']:.0%})")
-    decision = input("¿Aprobás el registro? (s/n)\n> ").strip().lower()
+    decision = input("¿Apruebas el registro? (s/n)\n> ").strip().lower()
     return decision in ("s", "si", "sí")
 
 
 if __name__ == "__main__":
-    # Recibo el pedido y, si quiere, el video
+    # Recibo el pedido y, si lo hay, el video
     if len(sys.argv) not in (2, 3):
-        print('Uso: python agent/main.py "<pedido>" [video]')
+        print('Uso: python -m agent.main "<pedido>" [video]')
         sys.exit(1)
     pedido = sys.argv[1]
     video = sys.argv[2] if len(sys.argv) == 3 else None

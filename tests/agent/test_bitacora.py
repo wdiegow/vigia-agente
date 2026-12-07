@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from bitacora import guardar_bitacora, texto_de_bitacora
+from agent.bitacora import guardar_bitacora, texto_de_bitacora
 
 PASOS = [
     {

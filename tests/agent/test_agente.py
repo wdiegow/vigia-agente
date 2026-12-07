@@ -228,6 +228,32 @@ def test_la_configuracion_pide_los_pensamientos_del_modelo() -> None:
     assert agente.CONFIGURACION.thinking_config.thinking_budget > 0
 
 
+def test_el_modelo_sabe_si_hay_un_video_sin_ver_su_nombre() -> None:
+    # Si no se lo digo, el modelo pide un video que el usuario ya subió
+    con_video = agente.SesionAgente("Revisa esto", "videos/pelea_clara.avi")
+    sin_video = agente.SesionAgente("Revisa esto", None)
+
+    primer_mensaje = con_video.historial[0].parts[0].text
+    assert "Revisa esto" in primer_mensaje
+    assert "Ya hay un video cargado" in primer_mensaje
+    assert "pelea_clara" not in primer_mensaje
+    assert "Todavía no hay un video cargado" in sin_video.historial[0].parts[0].text
+
+
+def test_las_instrucciones_marcan_el_alcance_del_agente() -> None:
+    # Caso de prueba 4: un pedido fuera de alcance se responde sin herramientas
+    reglas = agente.CONFIGURACION.system_instruction
+    assert "fuera de tu alcance" in reglas
+    assert "sin usar herramientas" in reglas
+
+
+def test_las_instrucciones_explican_que_hacer_si_vigia_falla() -> None:
+    # Caso de prueba 5: si Vigía no responde, el usuario recibe un aviso claro
+    reglas = agente.CONFIGURACION.system_instruction
+    assert "Si analizar_video devuelve un error" in reglas
+    assert "volver a intentarlo" in reglas
+
+
 # ── SesionAgente: pausar y retomar, como lo usa la web ──
 
 def test_la_sesion_se_pausa_para_preguntar_y_retoma_con_la_respuesta(

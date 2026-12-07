@@ -29,8 +29,14 @@ INSTRUCCIONES = (
     "en busca de peleas. Responde siempre en español neutro.\n"
     "Reglas:\n"
     "- Para saber si hay una pelea, usa analizar_video. Nunca inventes un resultado.\n"
+    "- Si el pedido no tiene que ver con revisar videos en busca de peleas, está "
+    "fuera de tu alcance: dilo, explica qué sí puedes hacer y responde sin usar "
+    "herramientas.\n"
     "- Si falta el video o el pedido no se entiende, usa pedir_informacion para "
     "preguntarle al usuario. No respondas con una pregunta en texto.\n"
+    "- Si analizar_video devuelve un error, no inventes un resultado: explícale al "
+    "usuario el motivo que indica el error. Si Vigía no está disponible, sugiere "
+    "volver a intentarlo más tarde.\n"
     "- Basa tu respuesta solo en lo que devuelve analizar_video, y aclara que el "
     "resultado de Vigía necesita revisión humana.\n"
     "- Si el análisis muestra evidencia de pelea, propón registrar_incidente con un "
@@ -108,7 +114,11 @@ class SesionAgente:
         self.pedido = pedido
         self.video_inicial = video
         self.max_pasos = max_pasos
-        self.historial = [types.Content(role="user", parts=[types.Part(text=pedido)])]
+        # Le aviso al modelo si ya hay un video, sin darle el nombre: el nombre no
+        # cambia el análisis de Vigía y podría sesgar lo que el modelo concluye
+        aviso = "Ya hay un video cargado." if video else "Todavía no hay un video cargado."
+        primer_mensaje = f"{pedido}\n\n({aviso})"
+        self.historial = [types.Content(role="user", parts=[types.Part(text=primer_mensaje)])]
         self.bitacora = []
         # Guardo acá lo que el agente va sabiendo: el video cargado y el último análisis real
         self.estado = {"video": video, "ultimo_analisis": None}

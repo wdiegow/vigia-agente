@@ -11,7 +11,15 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api import agente as api_agente
-from tests.agent.test_agente import gemini, pide, responde, turno, vigia_falsa  # noqa: F401
+from tests.agent.test_agente import (  # noqa: F401
+    caido,
+    gemini,
+    pide,
+    responde,
+    sin_espera_entre_reintentos,
+    turno,
+    vigia_falsa,
+)
 
 
 @pytest.fixture
@@ -127,3 +135,63 @@ def test_incidentes_del_mas_nuevo_al_mas_viejo(cliente: TestClient) -> None:
 
     assert incidentes["total"] == 2
     assert [i["video"] for i in incidentes["incidentes"]] == ["b.avi", "a.avi"]
+
+
+def test_si_gemini_no_responde_se_puede_reintentar(cliente: TestClient, gemini) -> None:
+    gemini(caido(503), caido(503), caido(503), turno(responde("Listo.")))
+
+    inicio = cliente.post("/agente", data={"pedido": "Hola"})
+    assert inicio.status_code == 200
+    assert inicio.json()["estado"] == "error"
+
+    final = cliente.post(f"/agente/{inicio.json()['sesion']}/reintentar")
+    assert final.json()["estado"] == "terminado"
+
+
+def test_reintentar_sin_error_responde_409(cliente: TestClient, gemini) -> None:
+    gemini(turno(responde("Listo.")))
+    sesion = cliente.post("/agente", data={"pedido": "Hola"}).json()["sesion"]
+
+    assert cliente.post(f"/agente/{sesion}/reintentar").status_code == 409
+
+
+def test_video_demasiado_grande_no_queda_guardado(
+    cliente: TestClient, gemini, monkeypatch: pytest.MonkeyPatch, registros_temporales: Path
+) -> None:
+    falso = gemini()
+    monkeypatch.setattr(api_agente, "MAX_VIDEO_BYTES", 5)
+
+    respuesta = cliente.post("/agente", data={"pedido": "Revisa"}, files=subir())
+
+    assert respuesta.status_code == 413
+    assert list((registros_temporales / "subidos").rglob("*.avi")) == []
+    assert falso.llamadas == []
+
+
+def test_video_vacio_responde_400(cliente: TestClient, gemini) -> None:
+    gemini()
+
+    respuesta = cliente.post("/agente", data={"pedido": "Revisa"}, files={"file": ("a.avi", b"", "video/x-msvideo")})
+
+    assert respuesta.status_code == 400
+
+
+def test_pedido_demasiado_largo_se_rechaza(cliente: TestClient, gemini) -> None:
+    falso = gemini()
+
+    respuesta = cliente.post("/agente", data={"pedido": "x" * (api_agente.MAX_TEXTO + 1)})
+
+    assert respuesta.status_code == 422
+    assert falso.llamadas == []
+
+
+def test_guardo_un_tope_de_sesiones_abiertas(
+    cliente: TestClient, gemini, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(api_agente, "MAX_SESIONES", 2)
+    gemini(*[turno(responde("Listo.")) for _ in range(3)])
+
+    ids = [cliente.post("/agente", data={"pedido": "Hola"}).json()["sesion"] for _ in range(3)]
+
+    # Se descarta la más vieja
+    assert list(api_agente.SESIONES) == ids[1:]

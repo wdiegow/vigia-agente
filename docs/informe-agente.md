@@ -19,20 +19,20 @@ tres patrones: Tool Use, ReAct y Human in the Loop.
 ## Justificación de los patrones
 
 El enunciado (§3) pide al menos dos patrones en un mismo caso de uso. Uso
-tres. Los elegí con el árbol «¿Cuál uso?» del curso (diapositiva 68): **Tool
+tres. Los elegí con el árbol de decisión «¿Cuál uso?» del curso: **Tool
 use como base**, **ReAct** porque el camino no se conoce de antemano y
 **Human in the loop** porque hay una acción con riesgo.
 
 ### Por qué estos tres
 
 - **Tool use: el modelo no puede ver el video.** Solo Vigía clasifica la
-  grabación, y Gemini no debe inventar un veredicto. La diapositiva 12 lo
+  grabación, y Gemini no debe inventar un veredicto. Este patrón se
   recomienda para «datos actuales o privados» y para «actuar sobre sistemas».
   Así cumplo también el §2: el servicio del primer parcial es una herramienta
   del agente, y su resultado real entra al flujo principal.
 - **ReAct: el siguiente paso depende de lo que se observa.** Falte o no el
   video, Vigía vea o no una pelea, Vigía responda o se caiga: cada caso lleva
-  a un camino distinto. Encaja con lo que dice la diapositiva 24, «el camino
+  a un camino distinto. Es el caso típico de ReAct: «el camino
   depende de lo encontrado». Cubre además el §2 «Decisión durante la
   ejecución»: en cada paso el modelo decide si pide información
   (`pedir_informacion`), ejecuta una operación permitida (`analizar_video`,
@@ -41,7 +41,7 @@ use como base**, **ReAct** porque el camino no se conoce de antemano y
   `mobilenet_lstm` acierta 73 %, y una regla que solo mira la resolución
   acierta 75 % (`docs/informe.md`, §5.2). Un falso positivo no debe convertirse
   solo en un incidente formal: el clip `fallo_falsa_alarma`, sin pelea, sale
-  `suspicious` con 0,96 de confianza. La diapositiva 61 recomienda este patrón para acciones
+  `suspicious` con 0,96 de confianza. Este patrón se recomienda para acciones
   que exigen auditoría y «mientras se gana confianza».
 
 ### Por qué no los demás
@@ -68,8 +68,7 @@ use como base**, **ReAct** porque el camino no se conoce de antemano y
   del incidente, pero no el veredicto ni la confianza: esos salen de Vigía y
   no los toca nadie.
 - **Preguntar no pide permiso.** `pedir_informacion` es automática: es una
-  pregunta sin riesgo. Así evito el error «pedir permiso para todo»
-  (diapositiva 70).
+  pregunta sin riesgo. Así evito el error de «pedir permiso para todo».
 - **Sesiones en memoria.** Si reinicio el servicio del agente, se pierden las
   sesiones abiertas. Las bitácoras y los incidentes sí quedan guardados en disco.
 
@@ -157,7 +156,7 @@ distinguir dos usos:
   producto: es el modelo que decide en cada paso del agente. No es un asistente
   de desarrollo.
 - **Claude Code (Anthropic) como asistente de desarrollo.** Lo usé para:
-  - estudiar el enunciado y las diapositivas, y elegir los patrones;
+  - estudiar el enunciado y el material del curso, y elegir los patrones;
   - diseñar el flujo del agente y la separación entre el agente y Vigía;
   - escribir el código del agente, la API, la pestaña Agente del frontend y los
     tests, con pruebas que fallaban antes de cada cambio;
